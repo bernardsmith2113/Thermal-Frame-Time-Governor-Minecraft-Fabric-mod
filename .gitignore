@@ -1,4 +1,24 @@
-build/
+# Gradle
 .gradle/
+build/
+out/
+classes/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings
+.classpath
+.project
+bin/
+
+# macOS
+.DS_Store
+
+# Loom
 run/
+remappedSrc/
 logs/

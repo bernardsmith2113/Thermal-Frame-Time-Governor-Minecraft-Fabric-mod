@@ -1,0 +1,12 @@
+accessWidener v2 named
+
+# Screen children access, needed to add the governor entry button to existing screens
+# (title screen, vanilla video settings, VulkanMod video settings) and to list them.
+accessible method net/minecraft/client/gui/screen/Screen addDrawableChild (Lnet/minecraft/client/gui/Element;)Lnet/minecraft/client/gui/Element;
+accessible field net/minecraft/client/gui/screen/Screen children Ljava/util/List;
+
+# The four client options the governor controls. They are private in GameOptions.
+accessible field net/minecraft/client/option/GameOptions viewDistance Lnet/minecraft/client/option/SimpleOption;
+accessible field net/minecraft/client/option/GameOptions maxFps Lnet/minecraft/client/option/SimpleOption;
+accessible field net/minecraft/client/option/GameOptions particles Lnet/minecraft/client/option/SimpleOption;
+accessible field net/minecraft/client/option/GameOptions entityDistanceScaling Lnet/minecraft/client/option/SimpleOption;
