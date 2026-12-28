@@ -20,11 +20,13 @@ jobs:
           distribution: temurin
           java-version: "25"
 
-      - name: Set up Gradle
+      - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
 
       - name: Build and test
-        run: ./gradlew build --stacktrace
+        run: gradle build --stacktrace --no-daemon
 
       - name: Show JAR contents
         run: |
