@@ -129,6 +129,30 @@ public class GovernorScreen extends Screen {
 			addDrawableChild(next);
 		}
 
+		if (tab == Tab.DASHBOARD) {
+			int bottom = height - 40;
+			int buttonWidth = Math.min(200, width - 16);
+			int buttonX = (width - buttonWidth) / 2;
+			ButtonWidget restore = ButtonWidget.builder(Text.literal("Restore my settings"), pressed -> {
+				GovernorService service = GovernorService.get();
+				if (service != null) {
+					service.workload().restoreAll();
+				}
+				refresh();
+			}).position(buttonX, bottom - 44).size(buttonWidth, 20).build();
+			restore.active = GovernorService.get() != null;
+			addDrawableChild(restore);
+			ButtonWidget emergency = ButtonWidget.builder(Text.literal("Emergency stop"), pressed -> {
+				GovernorService service = GovernorService.get();
+				if (service != null) {
+					service.emergencyStop();
+				}
+				refresh();
+			}).position(buttonX, bottom - 20).size(buttonWidth, 20).build();
+			emergency.active = GovernorService.get() != null;
+			addDrawableChild(emergency);
+		}
+
 		addDrawableChild(ButtonWidget.builder(Text.literal("Done"), pressed -> close())
 				.position(width - 104, height - 28)
 				.size(100, 20)
@@ -173,8 +197,21 @@ public class GovernorScreen extends Screen {
 				rows.add(slider("Frame-time watch factor x100", 105, 200, 1,
 						() -> (int) Math.round(cfg.frameTimeWatchFactor * 100),
 						value -> cfg.frameTimeWatchFactor = value / 100.0));
+				rows.add(slider("Frame-time reduce factor x100", 105, 300, 1,
+						() -> (int) Math.round(cfg.frameTimeReduceFactor * 100),
+						value -> cfg.frameTimeReduceFactor = value / 100.0));
+				rows.add(slider("Frame-time high factor x100", 110, 500, 1,
+						() -> (int) Math.round(cfg.frameTimeHighFactor * 100),
+						value -> cfg.frameTimeHighFactor = value / 100.0));
+				rows.add(slider("Spike threshold count", 1, 50, 1, () -> cfg.spikeCountThreshold,
+						value -> cfg.spikeCountThreshold = value));
+				rows.add(slider("Minimum stability %", 10, 100, 5,
+						() -> (int) Math.round(cfg.minStabilityPercent),
+						value -> cfg.minStabilityPercent = value));
 				rows.add(slider("Confirm condition ms", 500, 10000, 250, () -> cfg.minConditionMillis,
 						value -> cfg.minConditionMillis = value));
+				rows.add(slider("Minimum state ms", 500, 30000, 500, () -> cfg.minStateMillis,
+						value -> cfg.minStateMillis = value));
 				rows.add(slider("Change cooldown ms", 2000, 60000, 1000, () -> cfg.cooldownMillis,
 						value -> cfg.cooldownMillis = value));
 				rows.add(slider("Recovery step ms", 3000, 120000, 1000, () -> cfg.recoveryStepMillis,
@@ -241,6 +278,10 @@ public class GovernorScreen extends Screen {
 			setter.accept(!getter.get());
 			config().validate();
 			config().save();
+			GovernorService service = GovernorService.get();
+			if (service != null) {
+				service.applyConfigToMonitors();
+			}
 			refresh();
 		}).position(x, y).size(width, ROW_HEIGHT - 2).build();
 	}
@@ -250,6 +291,10 @@ public class GovernorScreen extends Screen {
 			advance.run();
 			config().validate();
 			config().save();
+			GovernorService service = GovernorService.get();
+			if (service != null) {
+				service.applyConfigToMonitors();
+			}
 			refresh();
 		}).position(x, y).size(width, ROW_HEIGHT - 2).build();
 	}
@@ -321,8 +366,8 @@ public class GovernorScreen extends Screen {
 		ThermalSnapshot thermal = service.thermalMonitor().snapshot();
 		GovernorDecision decision = service.decision();
 
-		y = draw(context, left, y, lineHeight, String.format(Locale.ROOT, "FPS %.1f   interval %.1f ms   avg %.1f ms",
-				stats.effectiveFps(), stats.lastIntervalMillis(), stats.averageMillis()), 0xCCFFCC);
+		y = draw(context, left, y, lineHeight, String.format(Locale.ROOT, "FPS %.1f   interval %.1f ms   avg %.1f ms   target %.1f FPS",
+				stats.effectiveFps(), stats.lastIntervalMillis(), stats.averageMillis(), service.effectiveTarget().effectiveFps()), 0xCCFFCC);
 		y = draw(context, left, y, lineHeight, String.format(Locale.ROOT,
 				"1%% low %.1f ms (%.1f FPS)   worst %.1f ms   spikes %d",
 				stats.onePercentLowMillis(), stats.onePercentLowFps(), stats.worstMillis(), stats.spikes()), 0xCCFFCC);
@@ -333,12 +378,13 @@ public class GovernorScreen extends Screen {
 
 		if (thermal.available()) {
 			String status = thermal.status() != null ? thermal.status().name() : "unknown";
-			y = draw(context, left, y, lineHeight, String.format(Locale.ROOT, "Thermal status %s   trend %s",
-					status, thermal.trend().name().toLowerCase(Locale.ROOT)), 0xFFDD55);
+			y = draw(context, left, y, lineHeight, String.format(Locale.ROOT, "Thermal status %s   trend %s   sample age %.1fs",
+					status, thermal.trend().name().toLowerCase(Locale.ROOT), thermal.ageMillis() / 1000.0), 0xFFDD55);
 			y = draw(context, left, y, lineHeight, String.format(Locale.ROOT,
-					"Headroom %s   10s forecast %s",
+					"Headroom %s   10s forecast %s%s",
 					formatHeadroom(thermal.hasHeadroom(), thermal.currentHeadroom()),
-					formatHeadroom(thermal.hasForecast(), thermal.forecastHeadroom())), 0xFFDD55);
+					formatHeadroom(thermal.hasForecast(), thermal.forecastHeadroom()),
+					thermal.isPartial() ? "   (status only)" : ""), 0xFFDD55);
 		} else {
 			y = draw(context, left, y, lineHeight, "Thermal telemetry unavailable: frame-time-only mode", 0xFFAA55);
 		}
@@ -348,6 +394,7 @@ public class GovernorScreen extends Screen {
 		}
 		y += 3;
 
+		y = draw(context, left, y, lineHeight, "Effective target " + service.effectiveTarget().summary(), 0x66CCFF);
 		y = draw(context, left, y, lineHeight, String.format(Locale.ROOT,
 				"Governor state %s   reduction level %d%s",
 				decision.state().displayName(), decision.controlLevel(),
@@ -356,21 +403,7 @@ public class GovernorScreen extends Screen {
 				+ "   frame pressure " + String.format(Locale.ROOT, "%.2f", decision.framePressure()), 0x66CCFF);
 		y = draw(context, left, y, lineHeight, "Why: " + trim(decision.reason(), 68), 0x66CCFF);
 		y = draw(context, left, y, lineHeight, "Last action: " + trim(service.lastAction(), 60), 0x66CCFF);
-
-		int bottom = height - 40;
-		if (y > bottom - 44) {
-			return;
-		}
-		int buttonWidth = Math.min(200, width - 16);
-		int buttonX = (width - buttonWidth) / 2;
-		addDrawableChild(ButtonWidget.builder(Text.literal("Restore my settings"), pressed -> {
-			GovernorService.get().workload().restoreAll();
-			refresh();
-		}).position(buttonX, bottom - 44).size(buttonWidth, 20).build());
-		addDrawableChild(ButtonWidget.builder(Text.literal("Emergency stop"), pressed -> {
-			GovernorService.get().emergencyStop();
-			refresh();
-		}).position(buttonX, bottom - 20).size(buttonWidth, 20).build());
+		y = draw(context, left, y, lineHeight, "Applied settings: " + trim(service.workload().describeApplied(), 60), 0x66CCFF);
 	}
 
 	private void renderAbout(DrawContext context) {

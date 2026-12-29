@@ -1,8 +1,10 @@
 package dev.thermalgovernor.config;
 
+import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GovernorConfigTest {
@@ -61,5 +63,36 @@ class GovernorConfigTest {
 		config.validate();
 		assertTrue(config.minRenderDistance <= 32);
 		assertTrue(config.maxRenderDistanceReduction >= 0);
+	}
+
+	@Test
+	void existingConfigurationValuesSurviveJsonMigration() {
+		Gson gson = new Gson();
+		GovernorConfig original = new GovernorConfig();
+		original.targetFps = 75;
+		original.frameTimeWatchFactor = 1.10;
+		original.frameTimeReduceFactor = 1.40;
+		original.frameTimeHighFactor = 1.80;
+		original.spikeCountThreshold = 9;
+		original.minStabilityPercent = 70.0;
+		original.minStateMillis = 3000;
+		original.diagnosticLogging = true;
+		original.controlParticles = false;
+		original.hudScale = 1.5;
+
+		String json = gson.toJson(original);
+		GovernorConfig loaded = gson.fromJson(json, GovernorConfig.class);
+
+		assertFalse(loaded.validate(), "valid stored values need no clamping");
+		assertEquals(75, loaded.targetFps);
+		assertEquals(1.10, loaded.frameTimeWatchFactor, 0.0001);
+		assertEquals(1.40, loaded.frameTimeReduceFactor, 0.0001);
+		assertEquals(1.80, loaded.frameTimeHighFactor, 0.0001);
+		assertEquals(9, loaded.spikeCountThreshold);
+		assertEquals(70.0, loaded.minStabilityPercent, 0.0001);
+		assertEquals(3000, loaded.minStateMillis);
+		assertTrue(loaded.diagnosticLogging);
+		assertFalse(loaded.controlParticles);
+		assertEquals(1.5, loaded.hudScale, 0.0001);
 	}
 }
