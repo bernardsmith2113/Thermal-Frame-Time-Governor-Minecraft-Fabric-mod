@@ -14,7 +14,8 @@ import dev.thermalgovernor.telemetry.frame.FrameTimeStats;
  * <p>It combines two independent signals:</p>
  * <ul>
  *   <li>thermal pressure: Android thermal status, current headroom, 10 second forecast and trend;</li>
- *   <li>frame pressure: average interval, 1% low, spikes and stability against the target FPS.</li>
+ *   <li>frame pressure: average interval, 1% low, spikes and stability against the effective
+ *       frame-time target.</li>
  * </ul>
  *
  * <p>Both are mapped to 0..1, then the larger one wins and a small bonus is added when both are
@@ -23,11 +24,11 @@ import dev.thermalgovernor.telemetry.frame.FrameTimeStats;
  *
  * <p>Stability rules: a condition must persist for {@code minConditionMillis}, a state must be held
  * for {@code minStateMillis}, level increases respect {@code cooldownMillis}, and improvements go
- * through RECOVERY with one step down per {@code recoveryStepMillis}.</p>
+ * through RECOVERY with one step down per {@code recoveryStepMillis}. Workload level is also
+ * evaluated while the state stays the same, so HIGH_PRESSURE can escalate from level 3 to 4 when
+ * pressure becomes much worse.</p>
  */
 public final class GovernorEngine {
-	private static final double HYSTERESIS = 0.08;
-
 	private GovernorState state = GovernorState.NORMAL;
 	private int level;
 	private long stateSinceMillis;
@@ -35,9 +36,17 @@ public final class GovernorEngine {
 	private long recoveryStepAtMillis;
 	private GovernorState candidate = GovernorState.NORMAL;
 	private long candidateSinceMillis;
+	private int levelCandidate;
+	private long levelCandidateSinceMillis;
 	private GovernorDecision last = GovernorDecision.IDLE;
 
-	public GovernorDecision evaluate(ThermalSnapshot thermal, FrameTimeStats stats, GovernorConfig config, long nowMillis) {
+	public GovernorDecision evaluate(ThermalSnapshot thermal, FrameTimeStats stats, GovernorConfig config,
+			long nowMillis) {
+		return evaluate(thermal, stats, config, nowMillis, config.targetFrameMillis());
+	}
+
+	public GovernorDecision evaluate(ThermalSnapshot thermal, FrameTimeStats stats, GovernorConfig config,
+			long nowMillis, double effectiveTargetMillis) {
 		if (!config.governorEnabled) {
 			forceNormal(nowMillis, "automatic governance is off");
 			return last;
@@ -45,7 +54,9 @@ public final class GovernorEngine {
 
 		boolean thermalAvailable = thermal != null && thermal.available();
 		double thermalPressure = thermalAvailable ? thermalPressure(thermal, config) : 0.0;
-		double framePressure = framePressure(stats, config);
+		double targetMillis = effectiveTargetMillis > 0.0 && !Double.isNaN(effectiveTargetMillis)
+				? effectiveTargetMillis : config.targetFrameMillis();
+		double framePressure = framePressure(stats, config, targetMillis);
 
 		if (stats == null || !stats.hasSamples() || stats.sampleCount() < 10) {
 			// Not enough evidence yet: keep the current state, only refresh the reason.
@@ -70,14 +81,25 @@ public final class GovernorEngine {
 		}
 
 		if (state == GovernorState.RECOVERY) {
-			if (target.severity() > 0 || level == 0) {
-				// Pressure returned, or nothing left to restore.
-				state = GovernorState.NORMAL;
-				stateSinceMillis = nowMillis;
-			} else {
+			if (target.severity() == 0) {
+				if (level == 0) {
+					state = GovernorState.NORMAL;
+					stateSinceMillis = nowMillis;
+					last = new GovernorDecision(state, effectiveLevel(config), 0,
+							"conditions healthy", thermalPressure, framePressure);
+					return last;
+				}
 				stepRecovery(config, nowMillis, thermalPressure, framePressure);
 				return last;
 			}
+			// Pressure returned during recovery. Leave recovery and let the normal escalation
+			// rules (condition persistence, dwell and cooldown) decide. The current reduction
+			// level is kept until then, so workload is never increased abruptly here.
+			state = GovernorState.NORMAL;
+			stateSinceMillis = nowMillis;
+			candidate = GovernorState.NORMAL;
+			candidateSinceMillis = nowMillis;
+			levelCandidate = 0;
 		}
 
 		boolean escalation = target.severity() > state.severity();
@@ -94,13 +116,14 @@ public final class GovernorEngine {
 			if (persisted && dwellOk && cooldownOk) {
 				state = target;
 				stateSinceMillis = nowMillis;
-				int newLevel = levelFor(target, combined, thermal, config);
+				int newLevel = Math.max(level, levelFor(target, combined, thermal, config));
 				if (newLevel != level) {
 					level = newLevel;
 					levelChangedAtMillis = nowMillis;
 				}
+				levelCandidate = 0;
 				last = new GovernorDecision(state, effectiveLevel(config), level,
-						describe(target, thermal, stats, config, thermalPressure, framePressure),
+						describe(target, thermal, stats, config, thermalPressure, framePressure, targetMillis),
 						thermalPressure, framePressure);
 				return last;
 			}
@@ -113,6 +136,7 @@ public final class GovernorEngine {
 		if (improvement) {
 			candidate = GovernorState.NORMAL;
 			candidateSinceMillis = nowMillis;
+			levelCandidate = 0;
 			if (level == 0) {
 				state = GovernorState.NORMAL;
 				stateSinceMillis = nowMillis;
@@ -130,9 +154,38 @@ public final class GovernorEngine {
 			return last;
 		}
 
-		// Same state: refresh the reason text only.
+		// Same state: evaluate the desired workload level independently so pressure can
+		// escalate the level while the state stays the same.
+		int desiredLevel = levelFor(state, combined, thermal, config);
+		if (desiredLevel > level) {
+			if (levelCandidate != desiredLevel) {
+				levelCandidate = desiredLevel;
+				levelCandidateSinceMillis = nowMillis;
+			}
+			boolean persisted = nowMillis - levelCandidateSinceMillis >= config.minConditionMillis;
+			boolean dwellOk = nowMillis - stateSinceMillis >= config.minStateMillis;
+			boolean cooldownOk = nowMillis - levelChangedAtMillis >= config.cooldownMillis;
+			if (persisted && dwellOk && cooldownOk) {
+				level = desiredLevel;
+				levelChangedAtMillis = nowMillis;
+				levelCandidate = 0;
+				last = new GovernorDecision(state, effectiveLevel(config), level,
+						"escalated workload level to " + level + " under continued "
+								+ (thermalAvailable && thermalPressure >= framePressure ? "thermal" : "frame")
+								+ " pressure",
+						thermalPressure, framePressure);
+				return last;
+			}
+			last = new GovernorDecision(state, effectiveLevel(config), level,
+					"pressure increasing, confirming workload level " + desiredLevel,
+					thermalPressure, framePressure);
+			return last;
+		}
+		levelCandidate = 0;
+
 		last = new GovernorDecision(state, effectiveLevel(config), level,
-				describe(state, thermal, stats, config, thermalPressure, framePressure), thermalPressure, framePressure);
+				describe(state, thermal, stats, config, thermalPressure, framePressure, targetMillis),
+				thermalPressure, framePressure);
 		return last;
 	}
 
@@ -149,7 +202,7 @@ public final class GovernorEngine {
 			}
 		}
 		last = new GovernorDecision(state, effectiveLevel(config), level,
-				level > 0 ? "restoring workload, " + (level) + " level(s) left" : "conditions healthy",
+				level > 0 ? "restoring workload, " + level + " level(s) left" : "conditions healthy",
 				thermalPressure, framePressure);
 	}
 
@@ -162,6 +215,9 @@ public final class GovernorEngine {
 		level = 0;
 		stateSinceMillis = nowMillis;
 		levelChangedAtMillis = nowMillis;
+		candidate = GovernorState.NORMAL;
+		candidateSinceMillis = nowMillis;
+		levelCandidate = 0;
 		last = new GovernorDecision(state, 0, 0, reason, 0.0, 0.0);
 	}
 
@@ -225,16 +281,22 @@ public final class GovernorEngine {
 
 	/** Frame-time pressure from average interval, 1% low, spikes and stability. */
 	public static double framePressure(FrameTimeStats stats, GovernorConfig config) {
-		if (stats == null || !stats.hasSamples()) {
+		return framePressure(stats, config, config.targetFrameMillis());
+	}
+
+	/** Frame-time pressure using an effective target that accounts for cap and VSync. */
+	public static double framePressure(FrameTimeStats stats, GovernorConfig config, double targetMillis) {
+		if (stats == null || !stats.hasSamples() || targetMillis <= 0.0 || Double.isNaN(targetMillis)) {
 			return 0.0;
 		}
-		double targetMillis = config.targetFrameMillis();
 		double averageRatio = stats.averageMillis() / targetMillis;
 		double lowRatio = stats.onePercentLowMillis() / targetMillis;
 
-		double pressure = ramp(averageRatio, config.frameTimeWatchFactor, config.frameTimeHighFactor);
+		double pressure = frameRamp(averageRatio, config.frameTimeWatchFactor,
+				config.frameTimeReduceFactor, config.frameTimeHighFactor);
 		pressure = Math.max(pressure,
-				ramp(lowRatio, config.frameTimeWatchFactor * 1.05, config.frameTimeHighFactor * 1.1) * 0.9);
+				frameRamp(lowRatio, config.frameTimeWatchFactor * 1.05,
+						config.frameTimeReduceFactor * 1.05, config.frameTimeHighFactor * 1.1) * 0.9);
 		if (stats.spikes() > config.spikeCountThreshold) {
 			pressure += 0.15;
 		}
@@ -242,6 +304,28 @@ public final class GovernorEngine {
 			pressure += 0.10;
 		}
 		return Math.max(0.0, Math.min(1.0, pressure));
+	}
+
+	/**
+	 * Piecewise frame-time ramp that gives {@code watch}, {@code reduce} and {@code high} distinct
+	 * meanings: 0 at watch, 0.45 at reduce and 1.0 at high.
+	 */
+	static double frameRamp(double value, double watch, double reduce, double high) {
+		if (value <= watch) {
+			return 0.0;
+		}
+		double reducePoint = Math.max(watch, reduce);
+		if (value <= reducePoint) {
+			if (reducePoint <= watch) {
+				return 0.0;
+			}
+			return ramp(value, watch, reducePoint) * 0.45;
+		}
+		double highPoint = Math.max(reducePoint, high);
+		if (highPoint <= reducePoint) {
+			return 1.0;
+		}
+		return 0.45 + ramp(value, reducePoint, highPoint) * 0.55;
 	}
 
 	private static double ramp(double value, double low, double high) {
@@ -253,7 +337,7 @@ public final class GovernorEngine {
 	}
 
 	private String describe(GovernorState target, ThermalSnapshot thermal, FrameTimeStats stats,
-			GovernorConfig config, double thermalPressure, double framePressure) {
+			GovernorConfig config, double thermalPressure, double framePressure, double targetMillis) {
 		StringBuilder builder = new StringBuilder();
 		builder.append(target.displayName()).append(": ");
 		if (thermalPressure >= framePressure && thermal != null && thermal.available()) {
@@ -271,7 +355,7 @@ public final class GovernorEngine {
 		} else {
 			builder.append(String.format(Locale.ROOT, "frame pressure %.2f", framePressure));
 			builder.append(String.format(Locale.ROOT, ", avg %.1f ms vs target %.1f ms",
-					stats.averageMillis(), config.targetFrameMillis()));
+					stats.averageMillis(), targetMillis));
 			if (stats.onePercentLowMillis() > 0.0) {
 				builder.append(String.format(Locale.ROOT, ", 1%% low %.1f ms", stats.onePercentLowMillis()));
 			}
@@ -302,6 +386,8 @@ public final class GovernorEngine {
 		recoveryStepAtMillis = nowMillis;
 		candidate = GovernorState.NORMAL;
 		candidateSinceMillis = nowMillis;
+		levelCandidate = 0;
+		levelCandidateSinceMillis = nowMillis;
 		last = GovernorDecision.IDLE;
 	}
 }

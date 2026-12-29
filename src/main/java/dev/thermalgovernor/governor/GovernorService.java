@@ -4,6 +4,7 @@ import net.minecraft.client.MinecraftClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import dev.thermalgovernor.ThermalFrameGovernor;
 import dev.thermalgovernor.config.GovernorConfig;
 import dev.thermalgovernor.platform.ThermalProviderFactory;
 import dev.thermalgovernor.telemetry.ThermalMonitor;
@@ -22,6 +23,7 @@ import dev.thermalgovernor.workload.WorkloadController;
 public final class GovernorService {
 	private static final Logger LOGGER = LoggerFactory.getLogger("thermal-frame-governor");
 	public static final int EVALUATE_EVERY_TICKS = 10;
+	private static final long DIAGNOSTIC_INTERVAL_MILLIS = 5000L;
 
 	private static GovernorService instance;
 
@@ -34,7 +36,9 @@ public final class GovernorService {
 
 	private int tickCounter;
 	private long lastEvaluationMillis;
+	private long lastDiagnosticLogMillis;
 	private volatile GovernorDecision decision = GovernorDecision.IDLE;
+	private volatile EffectiveFpsTarget effectiveTarget;
 	private String lastAction = "none";
 
 	private GovernorService(MinecraftClient client, GovernorConfig config) {
@@ -43,6 +47,7 @@ public final class GovernorService {
 		this.frameMonitor = new FrameTimeMonitor(600);
 		this.thermalMonitor = new ThermalMonitor(ThermalProviderFactory.create());
 		this.workload = new WorkloadController(client);
+		this.effectiveTarget = EffectiveFpsTarget.compute(config.targetFps, 0, false, 0);
 	}
 
 	public static GovernorService create(MinecraftClient client, GovernorConfig config) {
@@ -57,17 +62,92 @@ public final class GovernorService {
 
 	private void start() {
 		config.validate();
+		workload.captureBaseline();
 		applyConfigToMonitors();
 		thermalMonitor.start();
-		LOGGER.info("Thermal & Frame-Time Governor 0.2.0 started; platform {}", ThermalProviderFactory.describePlatform());
+		LOGGER.info("Thermal & Frame-Time Governor {} started; platform {}",
+				ThermalFrameGovernor.MOD_VERSION, ThermalProviderFactory.describePlatform());
 	}
 
+	/**
+	 * Applies config changes immediately to the monitoring services and to the workload.
+	 * Must be called on the client thread.
+	 */
 	public void applyConfigToMonitors() {
-		frameMonitor.setTargetMillis(config.targetFrameMillis());
+		refreshEffectiveTarget();
+		frameMonitor.setTargetMillis(effectiveTarget.frameMillis());
 		frameMonitor.setWindowFrames(config.frameHistoryFrames);
 		frameMonitor.setRunning(config.monitorEnabled);
 		thermalMonitor.setIntervalMillis(config.thermalPollingIntervalMillis);
 		thermalMonitor.setEnabled(config.monitorEnabled);
+
+		long now = System.currentTimeMillis();
+		if (!config.monitorEnabled) {
+			String restored = workload.restoreAll();
+			if (restored != null) {
+				lastAction = restored;
+			}
+			engine.reset(now);
+			decision = new GovernorDecision(GovernorState.NORMAL, 0, 0, "monitoring disabled", 0.0, 0.0);
+			return;
+		}
+
+		String disabledRestored = workload.restoreDisabledControls(config);
+		if (disabledRestored != null) {
+			lastAction = disabledRestored;
+		}
+		if (!config.governorEnabled) {
+			if (workload.hasAdjustments()) {
+				String restored = workload.restoreAll();
+				if (restored != null) {
+					lastAction = restored;
+				}
+			}
+			engine.reset(now);
+			decision = new GovernorDecision(GovernorState.NORMAL, 0, 0, "automatic governance is off", 0.0, 0.0);
+			return;
+		}
+		if (config.monitoringOnly) {
+			if (workload.hasAdjustments()) {
+				String restored = workload.restoreAll();
+				if (restored != null) {
+					lastAction = restored;
+				}
+			}
+			return;
+		}
+		int level = decision.controlLevel();
+		if (level > 0) {
+			String action = workload.applyLevel(level, config);
+			if (action != null) {
+				lastAction = action;
+			}
+		}
+	}
+
+	/** Reads the player's real cap, VSync and display refresh rate on the client thread. */
+	private void refreshEffectiveTarget() {
+		int configuredCap = workload.configuredMaxFps();
+		boolean vsync = false;
+		int refreshRate = 0;
+		if (client != null) {
+			try {
+				if (client.options != null && client.options.getEnableVsync() != null) {
+					vsync = Boolean.TRUE.equals(client.options.getEnableVsync().getValue());
+				}
+			} catch (Throwable throwable) {
+				LOGGER.debug("Could not read VSync option: {}", throwable.toString());
+			}
+			try {
+				if (client.getWindow() != null) {
+					refreshRate = client.getWindow().getRefreshRate();
+				}
+			} catch (Throwable throwable) {
+				LOGGER.debug("Could not read display refresh rate: {}", throwable.toString());
+				refreshRate = 0;
+			}
+		}
+		effectiveTarget = EffectiveFpsTarget.compute(config.targetFps, configuredCap, vsync, refreshRate);
 	}
 
 	/** Called from the client render hook, once per frame. */
@@ -90,10 +170,11 @@ public final class GovernorService {
 
 	private void evaluate() {
 		long now = System.currentTimeMillis();
+		refreshEffectiveTarget();
 		FrameTimeStats stats = frameMonitor.stats();
 		ThermalSnapshot thermal = thermalMonitor.snapshot();
 
-		GovernorDecision next = engine.evaluate(thermal, stats, config, now);
+		GovernorDecision next = engine.evaluate(thermal, stats, config, now, effectiveTarget.frameMillis());
 		decision = next;
 
 		if (!config.governorEnabled || config.monitoringOnly) {
@@ -104,6 +185,7 @@ public final class GovernorService {
 				}
 			}
 			lastEvaluationMillis = now;
+			logDiagnosticsIfEnabled(now, stats, thermal);
 			return;
 		}
 
@@ -115,6 +197,22 @@ public final class GovernorService {
 			}
 		}
 		lastEvaluationMillis = now;
+		logDiagnosticsIfEnabled(now, stats, thermal);
+	}
+
+	private void logDiagnosticsIfEnabled(long now, FrameTimeStats stats, ThermalSnapshot thermal) {
+		if (!config.diagnosticLogging || now - lastDiagnosticLogMillis < DIAGNOSTIC_INTERVAL_MILLIS) {
+			return;
+		}
+		lastDiagnosticLogMillis = now;
+		GovernorDecision current = decision;
+		LOGGER.info("diagnostic: state={} level={} thermalPressure={} framePressure={} effectiveTarget={} "
+						+ "thermalAvailable={} targetAgeMs={} provider={} applied={}",
+				current.state(), current.controlLevel(),
+				String.format(java.util.Locale.ROOT, "%.2f", current.thermalPressure()),
+				String.format(java.util.Locale.ROOT, "%.2f", current.framePressure()),
+				effectiveTarget.summary(), thermal.available(), thermal.ageMillis(),
+				thermal.providerName(), workload.describeApplied());
 	}
 
 	public GovernorConfig config() {
@@ -137,6 +235,10 @@ public final class GovernorService {
 		return decision;
 	}
 
+	public EffectiveFpsTarget effectiveTarget() {
+		return effectiveTarget;
+	}
+
 	public String lastAction() {
 		return lastAction;
 	}
@@ -145,12 +247,16 @@ public final class GovernorService {
 		return lastEvaluationMillis;
 	}
 
-	/** Emergency stop: disables governance, restores settings and stops polling. */
+	/** Emergency stop: disables governance and restores settings. Monitoring keeps running. */
 	public void emergencyStop() {
 		config.governorEnabled = false;
 		config.save();
-		workload.restoreAll();
-		lastAction = "emergency stop: governance disabled, settings restored";
+		String restored = workload.restoreAll();
+		long now = System.currentTimeMillis();
+		engine.reset(now);
+		decision = new GovernorDecision(GovernorState.NORMAL, 0, 0, "emergency stop", 0.0, 0.0);
+		lastAction = restored != null ? "emergency stop: " + restored
+				: "emergency stop: governance disabled, no settings needed restoring";
 		LOGGER.warn("Emergency stop requested");
 	}
 

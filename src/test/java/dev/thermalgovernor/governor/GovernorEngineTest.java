@@ -167,4 +167,143 @@ class GovernorEngineTest {
 		assertTrue(high > medium);
 		assertTrue(high <= 1.0);
 	}
+
+	@Test
+	void highPressureEscalatesFromLevel3To4WhileStateStaysTheSame() {
+		GovernorEngine engine = new GovernorEngine();
+		GovernorConfig config = config();
+		config.targetFps = 100;
+		config.validate();
+		FrameTimeStats highLevel3 = stats(14.5, 14.5, 0, 95.0);
+		FrameTimeStats emergency = stats(16.0, 16.0, 0, 95.0);
+
+		engine.reset(0L);
+		engine.evaluate(noThermal(), highLevel3, config, 1000L);
+		GovernorDecision entered = engine.evaluate(noThermal(), highLevel3, config, 5000L);
+		assertEquals(GovernorState.HIGH_PRESSURE, entered.state());
+		assertEquals(3, entered.controlLevel());
+
+		// Pressure becomes much worse while the state stays HIGH_PRESSURE.
+		GovernorDecision waiting = engine.evaluate(noThermal(), emergency, config, 8500L);
+		assertEquals(GovernorState.HIGH_PRESSURE, waiting.state());
+		assertEquals(3, waiting.controlLevel(), "cooldown must block an immediate level jump");
+
+		GovernorDecision escalated = engine.evaluate(noThermal(), emergency, config, 17000L);
+		assertEquals(GovernorState.HIGH_PRESSURE, escalated.state());
+		assertEquals(4, escalated.controlLevel(), "level 4 must be reachable under continued pressure");
+	}
+
+	@Test
+	void continuedPressureDoesNotFlapTheLevel() {
+		GovernorEngine engine = new GovernorEngine();
+		GovernorConfig config = config();
+		config.targetFps = 100;
+		config.validate();
+		FrameTimeStats stat = stats(14.5, 14.5, 0, 95.0);
+		engine.reset(0L);
+		engine.evaluate(noThermal(), stat, config, 1000L);
+		GovernorDecision entered = engine.evaluate(noThermal(), stat, config, 5000L);
+		assertEquals(3, entered.controlLevel());
+		for (long now = 6000L; now <= 30000L; now += 1000L) {
+			GovernorDecision decision = engine.evaluate(noThermal(), stat, config, now);
+			assertEquals(GovernorState.HIGH_PRESSURE, decision.state());
+			assertEquals(3, decision.controlLevel());
+		}
+	}
+
+	@Test
+	void pressureWorseningDuringRecoveryReescalatesAfterRules() {
+		GovernorEngine engine = new GovernorEngine();
+		GovernorConfig config = config();
+		config.targetFps = 100;
+		config.validate();
+		config.recoveryStepMillis = 1000;
+		config.cooldownMillis = 2000;
+		FrameTimeStats emergency = stats(16.0, 16.0, 0, 95.0);
+		FrameTimeStats healthy = stats(10.0, 10.0, 0, 95.0);
+
+		engine.reset(0L);
+		engine.evaluate(noThermal(), emergency, config, 1000L);
+		GovernorDecision high = engine.evaluate(noThermal(), emergency, config, 5000L);
+		assertEquals(GovernorState.HIGH_PRESSURE, high.state());
+		assertEquals(4, high.controlLevel());
+
+		GovernorDecision recovering = engine.evaluate(noThermal(), healthy, config, 6000L);
+		assertEquals(GovernorState.RECOVERY, recovering.state());
+		GovernorDecision stepped = engine.evaluate(noThermal(), healthy, config, 7000L);
+		assertEquals(3, stepped.controlLevel(), "recovery steps down gradually");
+
+		GovernorDecision pressureReturned = engine.evaluate(noThermal(), emergency, config, 7500L);
+		assertTrue(pressureReturned.controlLevel() >= 3, "recovery must not abruptly increase workload");
+		assertEquals(3, pressureReturned.controlLevel());
+
+		GovernorDecision stillWaiting = engine.evaluate(noThermal(), emergency, config, 10000L);
+		assertEquals(3, stillWaiting.controlLevel(), "condition and dwell rules still apply after recovery");
+
+		GovernorDecision reescalated = engine.evaluate(noThermal(), emergency, config, 11500L);
+		assertEquals(GovernorState.HIGH_PRESSURE, reescalated.state());
+		assertEquals(4, reescalated.controlLevel());
+	}
+
+	@Test
+	void recoveryFromLevel4ReachesLevelZeroMonotonically() {
+		GovernorEngine engine = new GovernorEngine();
+		GovernorConfig config = config();
+		config.targetFps = 100;
+		config.validate();
+		config.recoveryStepMillis = 1000;
+		FrameTimeStats emergency = stats(16.0, 16.0, 0, 95.0);
+		FrameTimeStats healthy = stats(10.0, 10.0, 0, 95.0);
+
+		engine.reset(0L);
+		engine.evaluate(noThermal(), emergency, config, 1000L);
+		GovernorDecision high = engine.evaluate(noThermal(), emergency, config, 5000L);
+		assertEquals(4, high.controlLevel());
+
+		GovernorDecision recovering = engine.evaluate(noThermal(), healthy, config, 6000L);
+		assertEquals(GovernorState.RECOVERY, recovering.state());
+		assertEquals(4, recovering.controlLevel());
+		int previous = 4;
+		long now = 7000L;
+		int steps = 0;
+		while (previous > 0 && steps < 10) {
+			GovernorDecision step = engine.evaluate(noThermal(), healthy, config, now);
+			assertTrue(step.controlLevel() <= previous, "recovery never increases the level");
+			assertTrue(previous - step.controlLevel() <= 1, "recovery steps down one level at a time");
+			previous = step.controlLevel();
+			now += 1000L;
+			steps++;
+		}
+		assertEquals(0, previous);
+		GovernorDecision done = engine.evaluate(noThermal(), healthy, config, now + 1000L);
+		assertEquals(GovernorState.NORMAL, done.state());
+		assertEquals(0, done.controlLevel());
+	}
+
+	@Test
+	void effectiveTargetPreventsFlaggingAPlayerCap() {
+		GovernorConfig config = config();
+		FrameTimeStats sixtyFps = stats(16.67, 16.67, 0, 95.0);
+		double againstNinety = GovernorEngine.framePressure(sixtyFps, config, 1000.0 / 90.0);
+		double againstPlayerCap = GovernorEngine.framePressure(sixtyFps, config, 1000.0 / 60.0);
+		assertTrue(againstNinety > 0.3, "without cap awareness 60 FPS against 90 looks slow");
+		assertEquals(0.0, againstPlayerCap, 0.0001, "the player's own 60 FPS cap is the intended target");
+	}
+
+	@Test
+	void frameTimeReduceFactorCreatesADistinctMiddleThreshold() {
+		GovernorConfig config = config();
+		double atWatch = GovernorEngine.frameRamp(1.12, config.frameTimeWatchFactor,
+				config.frameTimeReduceFactor, config.frameTimeHighFactor);
+		double atReduce = GovernorEngine.frameRamp(1.30, config.frameTimeWatchFactor,
+				config.frameTimeReduceFactor, config.frameTimeHighFactor);
+		double belowHigh = GovernorEngine.frameRamp(1.40, config.frameTimeWatchFactor,
+				config.frameTimeReduceFactor, config.frameTimeHighFactor);
+		double atHigh = GovernorEngine.frameRamp(1.55, config.frameTimeWatchFactor,
+				config.frameTimeReduceFactor, config.frameTimeHighFactor);
+		assertEquals(0.0, atWatch, 0.0001);
+		assertEquals(0.45, atReduce, 0.0001);
+		assertTrue(belowHigh > atReduce && belowHigh < atHigh);
+		assertEquals(1.0, atHigh, 0.0001);
+	}
 }
