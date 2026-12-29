@@ -3,11 +3,9 @@ package dev.thermalgovernor.workload;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.GameOptions;
-import net.minecraft.client.option.SimpleOption;
 import net.minecraft.particle.ParticlesMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,7 +31,7 @@ public final class WorkloadController {
 	private static final Logger LOGGER = LoggerFactory.getLogger("thermal-frame-governor/workload");
 	private static final int MAX_VIEW_DISTANCE = 32;
 
-	private final MinecraftClient client;
+	private final WorkloadOptions options;
 	private boolean baselineCaptured;
 	private int baselineViewDistance;
 	private int baselineMaxFps;
@@ -55,18 +53,21 @@ public final class WorkloadController {
 	private String lastRestore = "nothing restored yet";
 
 	public WorkloadController(MinecraftClient client) {
-		this.client = client;
+		this(new ClientWorkloadOptions(client));
+	}
+
+	WorkloadController(WorkloadOptions options) {
+		this.options = options;
 	}
 
 	public void captureBaseline() {
-		if (baselineCaptured || client == null || client.options == null) {
+		if (baselineCaptured || !options.available()) {
 			return;
 		}
-		GameOptions options = client.options;
-		baselineViewDistance = options.viewDistance.getValue();
-		baselineMaxFps = options.maxFps.getValue();
-		baselineParticles = options.particles.getValue();
-		baselineEntityScaling = options.entityDistanceScaling.getValue();
+		baselineViewDistance = options.viewDistance();
+		baselineMaxFps = options.maxFps();
+		baselineParticles = options.particles();
+		baselineEntityScaling = options.entityDistanceScaling();
 		appliedViewDistance = baselineViewDistance;
 		appliedMaxFps = baselineMaxFps;
 		appliedParticles = baselineParticles;
@@ -82,7 +83,7 @@ public final class WorkloadController {
 	 * @return a description of the changes performed, or {@code null} when nothing changed
 	 */
 	public String applyLevel(int level, GovernorConfig config) {
-		if (client == null || client.options == null) {
+		if (!options.available()) {
 			return null;
 		}
 		if (level <= 0) {
@@ -90,18 +91,18 @@ public final class WorkloadController {
 			return restoreAll();
 		}
 		captureBaseline();
+		restoreDisabledControls(config);
 
 		WorkloadTargets targets = WorkloadTargets.compute(baselineViewDistance, baselineMaxFps,
 				baselineParticles.name().toLowerCase(Locale.ROOT), baselineEntityScaling, level, config);
 
 		List<String> changes = new ArrayList<>(4);
-		GameOptions options = client.options;
 
 		ParticlesMode wantedParticles = toMode(targets.particles());
-		if (config.controlParticles && wantedParticles != options.particles.getValue()) {
+		if (config.controlParticles && wantedParticles != options.particles()) {
 			if (!particlesChanged || wantedParticles == appliedParticles) {
-				ParticlesMode current = options.particles.getValue();
-				options.particles.setValue(wantedParticles);
+				ParticlesMode current = options.particles();
+				options.setParticles(wantedParticles);
 				appliedParticles = wantedParticles;
 				particlesChanged = true;
 				changes.add("particles " + current.name().toLowerCase(Locale.ROOT) + " -> "
@@ -110,11 +111,11 @@ public final class WorkloadController {
 		}
 
 		double wantedEntity = targets.entityDistanceScaling();
-		if (config.controlEntityDistance && Math.abs(wantedEntity - options.entityDistanceScaling.getValue()) > 1.0E-4) {
+		if (config.controlEntityDistance && Math.abs(wantedEntity - options.entityDistanceScaling()) > 1.0E-4) {
 			if (!entityChanged || Math.abs(wantedEntity - appliedEntityScaling) < 1.0E-4) {
-				double current = options.entityDistanceScaling.getValue();
+				double current = options.entityDistanceScaling();
 				double clamped = Math.max(0.5, Math.min(1.0, wantedEntity));
-				options.entityDistanceScaling.setValue(clamped);
+				options.setEntityDistanceScaling(clamped);
 				appliedEntityScaling = clamped;
 				entityChanged = true;
 				changes.add(String.format(Locale.ROOT, "entity distance %.2f -> %.2f", current, clamped));
@@ -122,10 +123,10 @@ public final class WorkloadController {
 		}
 
 		int wantedView = Math.max(2, Math.min(MAX_VIEW_DISTANCE, targets.viewDistance()));
-		if (config.controlRenderDistance && wantedView != options.viewDistance.getValue()) {
+		if (config.controlRenderDistance && wantedView != options.viewDistance()) {
 			if (!viewChanged || wantedView == appliedViewDistance) {
-				int current = options.viewDistance.getValue();
-				options.viewDistance.setValue(wantedView);
+				int current = options.viewDistance();
+				options.setViewDistance(wantedView);
 				appliedViewDistance = wantedView;
 				viewChanged = true;
 				changes.add("render distance " + current + " -> " + wantedView);
@@ -133,10 +134,10 @@ public final class WorkloadController {
 		}
 
 		int wantedFps = targets.maxFps();
-		if (config.controlFpsCap && wantedFps != options.maxFps.getValue()) {
+		if (config.controlFpsCap && wantedFps != options.maxFps()) {
 			if (!fpsChanged || wantedFps == appliedMaxFps) {
-				int current = options.maxFps.getValue();
-				options.maxFps.setValue(wantedFps);
+				int current = options.maxFps();
+				options.setMaxFps(wantedFps);
 				appliedMaxFps = wantedFps;
 				fpsChanged = true;
 				changes.add("frame-rate limit " + current + " -> " + wantedFps);
@@ -159,42 +160,92 @@ public final class WorkloadController {
 	 * @return description of what was restored, or {@code null} when nothing was
 	 */
 	public String restoreAll() {
-		if (!baselineCaptured || client == null || client.options == null) {
+		if (!options.available()) {
 			return null;
 		}
-		GameOptions options = client.options;
 		List<String> restored = new ArrayList<>(4);
-
-		if (particlesChanged) {
-			if (options.particles.getValue() == appliedParticles) {
-				options.particles.setValue(baselineParticles);
-				restored.add("particles -> " + baselineParticles.name().toLowerCase(Locale.ROOT));
-			}
-			particlesChanged = false;
-		}
-		if (entityChanged) {
-			if (Math.abs(options.entityDistanceScaling.getValue() - appliedEntityScaling) < 1.0E-4) {
-				options.entityDistanceScaling.setValue(baselineEntityScaling);
-				restored.add(String.format(Locale.ROOT, "entity distance -> %.2f", baselineEntityScaling));
-			}
-			entityChanged = false;
-		}
-		if (viewChanged) {
-			if (options.viewDistance.getValue() == appliedViewDistance) {
-				options.viewDistance.setValue(baselineViewDistance);
-				restored.add("render distance -> " + baselineViewDistance);
-			}
-			viewChanged = false;
-		}
-		if (fpsChanged) {
-			if (options.maxFps.getValue() == appliedMaxFps) {
-				options.maxFps.setValue(baselineMaxFps);
-				restored.add("frame-rate limit -> " + baselineMaxFps);
-			}
-			fpsChanged = false;
-		}
-
+		restoreParticles(restored);
+		restoreEntityDistance(restored);
+		restoreRenderDistance(restored);
+		restoreFpsCap(restored);
 		appliedLevel = 0;
+		return finishRestore(restored);
+	}
+
+	/**
+	 * Restores only the categories whose control toggle was switched off. Uses the same safety
+	 * rule as {@link #restoreAll()}: manual player changes are never overwritten.
+	 *
+	 * @return description of what was restored, or {@code null} when nothing was
+	 */
+	public String restoreDisabledControls(GovernorConfig config) {
+		if (config == null || !options.available()) {
+			return null;
+		}
+		List<String> restored = new ArrayList<>(4);
+		if (!config.controlParticles) {
+			restoreParticles(restored);
+		}
+		if (!config.controlEntityDistance) {
+			restoreEntityDistance(restored);
+		}
+		if (!config.controlRenderDistance) {
+			restoreRenderDistance(restored);
+		}
+		if (!config.controlFpsCap) {
+			restoreFpsCap(restored);
+		}
+		if (!hasAdjustments()) {
+			appliedLevel = 0;
+		}
+		return finishRestore(restored);
+	}
+
+	private void restoreParticles(List<String> restored) {
+		if (!particlesChanged) {
+			return;
+		}
+		if (options.particles() == appliedParticles) {
+			options.setParticles(baselineParticles);
+			restored.add("particles -> " + baselineParticles.name().toLowerCase(Locale.ROOT));
+		}
+		particlesChanged = false;
+	}
+
+	private void restoreEntityDistance(List<String> restored) {
+		if (!entityChanged) {
+			return;
+		}
+		if (Math.abs(options.entityDistanceScaling() - appliedEntityScaling) < 1.0E-4) {
+			options.setEntityDistanceScaling(baselineEntityScaling);
+			restored.add(String.format(Locale.ROOT, "entity distance -> %.2f", baselineEntityScaling));
+		}
+		entityChanged = false;
+	}
+
+	private void restoreRenderDistance(List<String> restored) {
+		if (!viewChanged) {
+			return;
+		}
+		if (options.viewDistance() == appliedViewDistance) {
+			options.setViewDistance(baselineViewDistance);
+			restored.add("render distance -> " + baselineViewDistance);
+		}
+		viewChanged = false;
+	}
+
+	private void restoreFpsCap(List<String> restored) {
+		if (!fpsChanged) {
+			return;
+		}
+		if (options.maxFps() == appliedMaxFps) {
+			options.setMaxFps(baselineMaxFps);
+			restored.add("frame-rate limit -> " + baselineMaxFps);
+		}
+		fpsChanged = false;
+	}
+
+	private String finishRestore(List<String> restored) {
 		if (restored.isEmpty()) {
 			return null;
 		}
@@ -207,8 +258,8 @@ public final class WorkloadController {
 	public void restoreBeforeExit() {
 		restoreAll();
 		try {
-			if (client != null && client.options != null) {
-				client.options.write();
+			if (options.available()) {
+				options.write();
 			}
 		} catch (Throwable throwable) {
 			LOGGER.debug("Options write failed: {}", throwable.toString());
@@ -262,6 +313,38 @@ public final class WorkloadController {
 		return baselineEntityScaling;
 	}
 
+	/**
+	 * The player's own configured frame-rate limit, captured before the governor changed it.
+	 * This prevents the governor from using its own reduced cap as the next frame-time target.
+	 */
+	public int configuredMaxFps() {
+		if (baselineCaptured) {
+			return baselineMaxFps;
+		}
+		return options.available() ? options.maxFps() : 0;
+	}
+
+	/** Short description of the Minecraft settings the governor currently modifies. */
+	public String describeApplied() {
+		if (!hasAdjustments()) {
+			return "none";
+		}
+		List<String> parts = new ArrayList<>(4);
+		if (particlesChanged) {
+			parts.add("particles=" + options.particles().name().toLowerCase(Locale.ROOT));
+		}
+		if (entityChanged) {
+			parts.add(String.format(Locale.ROOT, "entity=%.2f", options.entityDistanceScaling()));
+		}
+		if (viewChanged) {
+			parts.add("render=" + options.viewDistance());
+		}
+		if (fpsChanged) {
+			parts.add("fps=" + options.maxFps());
+		}
+		return String.join(", ", parts);
+	}
+
 	public String describeBaseline() {
 		return String.format(Locale.ROOT, "view %d, fps %d, particles %s, entity %.2f",
 				baselineViewDistance, baselineMaxFps,
@@ -275,7 +358,66 @@ public final class WorkloadController {
 				+ ", baseline=" + (baselineCaptured ? describeBaseline() : "not captured") + "]";
 	}
 
-	private boolean equalsMode(ParticlesMode a, ParticlesMode b) {
-		return Objects.equals(a, b);
+	/** Adapter for the real Minecraft client options. */
+	private static final class ClientWorkloadOptions implements WorkloadOptions {
+		private final MinecraftClient client;
+
+		private ClientWorkloadOptions(MinecraftClient client) {
+			this.client = client;
+		}
+
+		private GameOptions gameOptions() {
+			return client == null ? null : client.options;
+		}
+
+		@Override
+		public boolean available() {
+			return gameOptions() != null;
+		}
+
+		@Override
+		public int viewDistance() {
+			return gameOptions().viewDistance.getValue();
+		}
+
+		@Override
+		public void setViewDistance(int value) {
+			gameOptions().viewDistance.setValue(value);
+		}
+
+		@Override
+		public int maxFps() {
+			return gameOptions().maxFps.getValue();
+		}
+
+		@Override
+		public void setMaxFps(int value) {
+			gameOptions().maxFps.setValue(value);
+		}
+
+		@Override
+		public ParticlesMode particles() {
+			return gameOptions().particles.getValue();
+		}
+
+		@Override
+		public void setParticles(ParticlesMode value) {
+			gameOptions().particles.setValue(value);
+		}
+
+		@Override
+		public double entityDistanceScaling() {
+			return gameOptions().entityDistanceScaling.getValue();
+		}
+
+		@Override
+		public void setEntityDistanceScaling(double value) {
+			gameOptions().entityDistanceScaling.setValue(value);
+		}
+
+		@Override
+		public void write() {
+			gameOptions().write();
+		}
 	}
 }
