@@ -11,6 +11,8 @@ import org.lwjgl.system.SharedLibrary;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.lwjgl.system.MemoryUtil.memAddress;
 import static org.lwjgl.system.MemoryUtil.memFree;
@@ -77,5 +79,48 @@ class LibFfiBridgeTest {
 		} finally {
 			libc.close();
 		}
+	}
+
+	@Test
+	void floatingPointCallReceivesPointerAndReturnsFloat() {
+		String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+		assumeTrue(os.contains("linux"), "native libm check only runs on Linux test hosts");
+		assumeTrue(LibFfiBridge.isSupported(), "libffi native library is not available in this test environment");
+
+		SharedLibrary libm = Library.loadNative("test", "libm.so.6");
+		try {
+			long nanf = libm.getFunctionAddress("nanf");
+			assumeTrue(nanf != 0L, "nanf symbol not found");
+			LibFfiBridge bridge = LibFfiBridge.create();
+			try {
+				ByteBuffer tag = memUTF8("123");
+				try {
+					float result = bridge.callFloat(nanf, memAddress(tag), 0);
+					assertTrue(Float.isNaN(result), "libffi must return the native float result");
+				} finally {
+					memFree(tag);
+				}
+			} finally {
+				bridge.close();
+			}
+		} finally {
+			libm.close();
+		}
+	}
+
+	@Test
+	void closeIsIdempotentAndCallsAfterCloseFail() {
+		assumeTrue(LibFfiBridge.isSupported(), "libffi native library is not available in this test environment");
+		LibFfiBridge bridge = LibFfiBridge.create();
+		bridge.close();
+		bridge.close();
+		assertThrows(IllegalStateException.class, () -> bridge.callPointer(0L));
+		assertThrows(IllegalStateException.class, () -> bridge.callInt32(0L, 0L));
+		assertThrows(IllegalStateException.class, () -> bridge.callFloat(0L, 0L, 0));
+		assertThrows(IllegalStateException.class, () -> bridge.callVoidWithPointer(0L, 0L));
+
+		// A new bridge can still be created after cleanup.
+		LibFfiBridge second = LibFfiBridge.create();
+		second.close();
 	}
 }

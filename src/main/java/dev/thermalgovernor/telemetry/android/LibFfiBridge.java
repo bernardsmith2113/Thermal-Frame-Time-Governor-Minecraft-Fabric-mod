@@ -158,8 +158,15 @@ public final class LibFfiBridge {
 		}
 	}
 
+	private void ensureOpen() {
+		if (closed) {
+			throw new IllegalStateException("LibFfiBridge is closed");
+		}
+	}
+
 	/** Calls {@code void* fn()} and returns the pointer (0 when null). */
 	public long callPointer(long functionAddress) {
+		ensureOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			ByteBuffer result = stack.malloc(8);
 			LibFFI.ffi_call(cifPointer, functionAddress, result, null);
@@ -169,6 +176,7 @@ public final class LibFfiBridge {
 
 	/** Calls {@code int fn(void*)}. */
 	public int callInt32(long functionAddress, long argument) {
+		ensureOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			PointerBuffer arguments = stack.mallocPointer(1);
 			preparePointerArgument(stack, arguments, 0, argument);
@@ -180,6 +188,7 @@ public final class LibFfiBridge {
 
 	/** Calls {@code float fn(void*, int)}. */
 	public float callFloat(long functionAddress, long argument, int forecastSeconds) {
+		ensureOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			PointerBuffer arguments = stack.mallocPointer(2);
 			preparePointerArgument(stack, arguments, 0, argument);
@@ -192,6 +201,7 @@ public final class LibFfiBridge {
 
 	/** Calls {@code void fn(void*)}; used for {@code AThermal_releaseManager}. */
 	public void callVoidWithPointer(long functionAddress, long argument) {
+		ensureOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			PointerBuffer arguments = stack.mallocPointer(1);
 			preparePointerArgument(stack, arguments, 0, argument);

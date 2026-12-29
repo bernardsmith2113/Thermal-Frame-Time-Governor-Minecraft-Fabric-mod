@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ThermalReadingTest {
@@ -17,8 +18,24 @@ class ThermalReadingTest {
 		assertEquals(ThermalStatus.CRITICAL, ThermalStatus.fromAndroidValue(4));
 		assertEquals(ThermalStatus.EMERGENCY, ThermalStatus.fromAndroidValue(5));
 		assertEquals(ThermalStatus.SHUTDOWN, ThermalStatus.fromAndroidValue(6));
-		assertEquals(ThermalStatus.NONE, ThermalStatus.fromAndroidValue(42));
 		assertEquals(7, ThermalStatus.values().length, "no invented statuses");
+	}
+
+	@Test
+	void androidErrorAndUnknownValuesAreNotHealthy() {
+		assertTrue(ThermalStatus.isAndroidError(-1));
+		assertFalse(ThermalStatus.isAndroidError(0));
+		assertNull(ThermalStatus.fromAndroidValue(-1));
+		assertNull(ThermalStatus.fromAndroidValue(42));
+		assertNull(ThermalStatus.fromAndroidValue(Integer.MIN_VALUE));
+		assertNull(ThermalStatus.fromAndroidValue(Integer.MAX_VALUE));
+	}
+
+	@Test
+	void invalidReadingIsUnavailableNotNone() {
+		ThermalReading reading = new ThermalReading(null, Double.NaN, Double.NaN, 1L);
+		assertFalse(reading.isAvailable());
+		assertNull(reading.status());
 	}
 
 	@Test
@@ -48,5 +65,13 @@ class ThermalReadingTest {
 		assertFalse(snapshot.available());
 		assertEquals("no libffi", snapshot.unavailableReason());
 		assertTrue(snapshot.trend() == ThermalTrend.UNKNOWN);
+	}
+
+	@Test
+	void statusOnlySnapshotIsPartial() {
+		ThermalSnapshot snapshot = new ThermalSnapshot(true, "test", null, ThermalStatus.LIGHT,
+				Double.NaN, Double.NaN, ThermalTrend.UNKNOWN, 1L, 1L);
+		assertTrue(snapshot.available());
+		assertTrue(snapshot.isPartial());
 	}
 }
