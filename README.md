@@ -56,12 +56,19 @@ The functions are called without JNI bindings, through LWJGL's libffi bindings.
 
 * Android status values are used exactly as Android defines them: NONE, LIGHT, MODERATE, SEVERE,
   CRITICAL, EMERGENCY, SHUTDOWN. No extra states are invented.
+* Android's documented error value `ATHERMAL_STATUS_ERROR` (-1) and any unknown value are treated as
+  unavailable telemetry, never as `NONE` (healthy).
 * Thermal headroom `1.0` is the severe throttling threshold. It is **not** a temperature, **not**
   GPU time and **not** utilisation. `NaN` means "not available yet".
 * The forecast uses the 10 second horizon. Android may return the current value instead of a useful
   forecast at first, so the forecast is combined with, not trusted over, the current headroom.
 * Polling runs on one daemon thread at 1 sample per second or slower, as Android asks.
-* Status needs Android 11 (API 30); headroom needs Android 12 (API 31).
+* Status needs Android 11 (API 30); headroom needs Android 12 (API 31). If the headroom symbol is
+  missing or fails, status monitoring continues in status-only mode.
+* Provider opening is retried with bounded exponential backoff (capped at 60 seconds) after startup
+  or read failures; retry state resets after a successful reading.
+* Platform detection checks system properties, `ANDROID_ROOT`, and Android framework class presence
+  (without loading Android classes on desktop).
 
 **If the native path does not work, the mod says so.** Two things can fail: the launcher may not
 ship the libffi native library, and `libandroid.so` must be reachable from the running process. Both
@@ -87,13 +94,30 @@ Both signals are mapped to a pressure value between 0 and 1:
 
 * thermal pressure: status severity, headroom vs `watchHeadroom`, 10 s forecast vs
   `forecastWatchHeadroom`, plus the trend direction;
-* frame pressure: average interval and 1% low against the target FPS, plus spikes and stability.
+* frame pressure: average interval and 1% low against the effective frame-time target, plus spikes
+  and stability. `frameTimeWatchFactor`, `frameTimeReduceFactor` and `frameTimeHighFactor` are distinct
+  points on the pressure curve.
 
 The larger value wins; when both are above 0.3 a 0.1 bonus is added. That is what lets the governor
 react to a thermal problem before FPS drops, and to a frame-pacing problem without inventing a
 thermal cause.
 
 States: `NORMAL`, `WATCH`, `REDUCE`, `HIGH_PRESSURE`, `RECOVERY`.
+
+### Effective FPS target
+
+Measured frame intervals include the player's FPS cap and VSync waits. The governor therefore
+computes an effective target from:
+
+* the governor's manually configured target FPS;
+* the player's original configured frame-rate limit, captured before the governor changes it;
+* the current VSync state and the window refresh rate when it is reliably reported.
+
+The effective target is the lowest of these applicable limits. If the display refresh rate is
+unknown, VSync is noted in the Dashboard but no refresh number is guessed. Because the governor's
+own reduced cap is never used as the target, lowering the cap cannot feed back into the frame
+statistics and hide its own slowdown. The Dashboard and diagnostics show the effective target and
+its source.
 
 ### Workload control
 
@@ -119,8 +143,11 @@ hysteresis and cooldowns below exist for exactly that reason.
   the first change.
 * A value is restored only if it still equals the value the governor applied. If the player changed
   it by hand, it is left alone.
-* Turning governance off, using "Restore my Minecraft settings now", "Emergency stop", or stopping
-  the client restores the baseline; the options file is written once on exit.
+* Turning governance off, disabling monitoring, switching an individual workload toggle off, using
+  "Restore my Minecraft settings now", "Emergency stop", or stopping the client restores the affected
+  baseline values; the options file is written once on exit.
+* Disabling monitoring or the governor resets the decision engine and restores all governor changes,
+  so old automatic decisions cannot keep controlling Minecraft settings.
 
 ### Hysteresis, cooldowns and recovery
 
@@ -149,7 +176,9 @@ forecast and the active level.
 ### Configuration
 
 `config/thermal-frame-governor.json`, written once per change from the GUI and at exit. All values
-are clamped on load, so a hand-edited file cannot break the mod.
+are clamped on load, so a hand-edited file cannot break the mod, and existing configuration values
+remain valid after upgrades. `diagnosticLogging` writes rate-limited diagnostics (at most once every
+five seconds), never per frame. All threshold and workload settings are exposed in the tabs.
 
 ## Building
 
@@ -159,16 +188,17 @@ are clamped on load, so a hand-edited file cannot break the mod.
 
 Or, when only a plain Gradle install is available: `gradle build` with Gradle 9.9.4.
 
-The remapped production JAR appears at `build/libs/thermal-frame-governor-0.2.0.jar`. CI builds it
+The remapped production JAR appears at `build/libs/thermal-frame-governor-0.2.1.jar`. CI builds it
 on every push with Gradle 9.9.4 and uploads it as the `thermal-frame-governor-jar` artifact.
 
 Tests: `./gradlew test` (JUnit 5; frame statistics, buffer behaviour, 1% lows, decision transitions,
-hysteresis, recovery, workload bounds, configuration validation).
+hysteresis, escalation and recovery, workload bounds, restoration safety, configuration validation,
+monitor retry/shutdown, native libffi calls and dashboard lifecycle).
 
 ## Verified and unverified
 
 * Verified: it compiles and builds against Minecraft 1.21.11 with Yarn `1.21.11+build.6`, Fabric
-  Loader 0.20.1 and Fabric API 0.141.7; mixins and the access widener apply; unit tests pass; the
+  Loader 0.20.1 and Fabric API 0.141.7; mixins and the access widener apply; 72 unit tests pass; the
   JAR contains remapped classes and the expected metadata.
 * Verified: the Android symbol names, argument types and return types match the NDK reference.
 * **Not verified:** Android on a real device through any launcher. Whether libffi is present and

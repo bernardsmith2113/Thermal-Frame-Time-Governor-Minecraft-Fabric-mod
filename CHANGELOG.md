@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.2.1 — reliability and effective FPS target
+
+### Fixed
+
+* Dashboard no longer adds Restore and Emergency Stop buttons while rendering; they are created once in
+  `init()`, so repeated frames cannot append duplicate widgets.
+* Android `ATHERMAL_STATUS_ERROR` (-1) and unknown status values are reported as unavailable telemetry
+  instead of `NONE`. The governor never treats a failed query as a healthy/cool device.
+* Android NDK provider keeps thermal status monitoring when the headroom symbol is missing and reports
+  status-only mode instead of disabling all thermal telemetry. Optional headroom failures no longer
+  drop valid status readings.
+* Disabling monitoring applies immediately, stops thermal polling, resets governor decisions and safely
+  restores governor-applied Minecraft settings (manual player changes are kept). Re-enabling monitoring
+  restarts polling immediately.
+* Switching an individual workload toggle off restores only that category, using the same
+  manual-change protection.
+* Thermal provider failures now retry opening with bounded exponential backoff; retry state resets after
+  a successful reading, and read failures reopen the provider.
+* Shutdown prevents rescheduling and never frees native provider resources while a native call may
+  still be running. Shutdown is idempotent.
+* Governor can escalate workload level 3 to 4 while staying in `HIGH_PRESSURE`, while still respecting
+  condition persistence, dwell time and cooldown. Recovery still steps down gradually.
+* Android detection now also checks Android framework class availability, so launchers that report
+  `os.name = Linux` are still detected without loading Android classes on desktop JVMs.
+
+### Improved
+
+* Effective FPS target accounts for the player's original configured frame-rate cap and VSync/display
+  refresh rate where reliably available. The governor's own reduced cap is not used as the next target,
+  preventing feedback loops. The effective target is shown in the Dashboard and diagnostics.
+* `frameTimeReduceFactor` is now part of the frame-pressure curve, and spike threshold, minimum
+  stability and minimum state duration are exposed in the Governor tab.
+* `diagnosticLogging` now emits rate-limited diagnostics (at most once every five seconds).
+* Dashboard shows thermal sample age, status-only telemetry, effective target and the Minecraft settings
+  currently modified.
+* Native bridge rejects calls after `close()`; tests cover pointer, int, float and cleanup behavior.
+
+### Tests
+
+* 72 JUnit tests, 0 failures, 0 skipped. Includes dashboard lifecycle bytecode guard, Android status error
+  handling, monitor retry/reopen/shutdown, selective restoration, manual-change protection, level 3 to 4
+  escalation, effective FPS target and configuration JSON migration.
+* Android runtime behavior is still unverified on hardware; Linux tests cannot prove NDK behavior on a
+  Galaxy S23 or other Android launcher.
+
 ## 0.2.0 — adaptive governor
 
 ### Added
