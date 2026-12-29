@@ -2,7 +2,11 @@ package dev.thermalgovernor.telemetry;
 
 /**
  * Android thermal status values reported by {@code AThermal_getCurrentThermalStatus}.
- * These are the only values Android defines; no other status is invented here.
+ *
+ * <p>The seven values below are the only valid values Android defines. Android also defines
+ * {@code ATHERMAL_STATUS_ERROR = -1} for a failed query, and may return values from future
+ * platform versions. Neither is a healthy status, so {@link #fromAndroidValue(int)} returns
+ * {@code null} for them instead of inventing a status.</p>
  */
 public enum ThermalStatus {
 	NONE(0, 0.0),
@@ -12,6 +16,9 @@ public enum ThermalStatus {
 	CRITICAL(4, 1.00),
 	EMERGENCY(5, 1.00),
 	SHUTDOWN(6, 1.00);
+
+	/** Documented Android error return value: {@code ATHERMAL_STATUS_ERROR = -1}. */
+	public static final int ANDROID_ERROR = -1;
 
 	private final int androidValue;
 	private final double severity;
@@ -30,12 +37,22 @@ public enum ThermalStatus {
 		return severity;
 	}
 
+	/**
+	 * Maps a raw Android status value to a status.
+	 *
+	 * @return the matching status, or {@code null} for the Android error value or any unknown value
+	 */
 	public static ThermalStatus fromAndroidValue(int value) {
 		for (ThermalStatus status : values()) {
 			if (status.androidValue == value) {
 				return status;
 			}
 		}
-		return NONE;
+		return null;
+	}
+
+	/** @return whether the raw value is the documented Android error return value */
+	public static boolean isAndroidError(int value) {
+		return value == ANDROID_ERROR;
 	}
 }

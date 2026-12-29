@@ -27,6 +27,11 @@ public record ThermalSnapshot(
 		return !Double.isNaN(currentHeadroom) && !Double.isInfinite(currentHeadroom);
 	}
 
+	/** True when status is available but optional headroom/forecast telemetry is not. */
+	public boolean isPartial() {
+		return available && !hasHeadroom() && !hasForecast();
+	}
+
 	public double ageMillis() {
 		return Math.max(0L, System.currentTimeMillis() - sampledAtMillis);
 	}
