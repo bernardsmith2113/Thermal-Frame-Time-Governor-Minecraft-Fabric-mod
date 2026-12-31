@@ -1,5 +1,6 @@
 package dev.thermalgovernor.telemetry;
 
+import java.util.ArrayDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -144,6 +145,165 @@ class ThermalMonitorTest {
 			await(() -> monitor.snapshot().available() && provider.readCalls.get() > callsWhileDisabled, 3000L);
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
+		} finally {
+			monitor.stop();
+		}
+	}
+
+	private static final class ControlledProvider implements ThermalProvider {
+		final AtomicInteger openAttempts = new AtomicInteger();
+		final AtomicInteger readCalls = new AtomicInteger();
+		private final ArrayDeque<ThermalReading> pending = new ArrayDeque<>();
+		private volatile boolean usable;
+		private volatile String reason = "not opened";
+		private volatile ThermalReading hold = LIGHT;
+		private volatile boolean failNextRead;
+
+		synchronized void enqueue(double... headrooms) {
+			for (double headroom : headrooms) {
+				pending.add(new ThermalReading(ThermalStatus.LIGHT, headroom, headroom + 0.05, 1L));
+			}
+		}
+
+		synchronized void setHold(ThermalReading reading) {
+			hold = reading;
+		}
+
+		void failNextRead() {
+			failNextRead = true;
+		}
+
+		@Override
+		public String name() {
+			return "controlled";
+		}
+
+		@Override
+		public synchronized boolean open() {
+			openAttempts.incrementAndGet();
+			usable = true;
+			reason = null;
+			return true;
+		}
+
+		@Override
+		public boolean isUsable() {
+			return usable;
+		}
+
+		@Override
+		public String unavailableReason() {
+			return reason;
+		}
+
+		@Override
+		public ThermalReading read() {
+			readCalls.incrementAndGet();
+			if (failNextRead) {
+				failNextRead = false;
+				usable = false;
+				reason = "simulated read failure";
+				return ThermalReading.UNAVAILABLE;
+			}
+			ThermalReading next;
+			synchronized (this) {
+				next = pending.poll();
+				if (next == null) {
+					next = hold;
+				}
+			}
+			return next;
+		}
+
+		@Override
+		public void close() {
+			usable = false;
+		}
+	}
+
+	private static final ThermalReading STATUS_ONLY_MODERATE =
+			new ThermalReading(ThermalStatus.MODERATE, Double.NaN, Double.NaN, 1L);
+
+	@Test
+	void statusOnlyModeClearsOldWorseningTrendAndKeepsStatus() {
+		ControlledProvider provider = new ControlledProvider();
+		provider.enqueue(0.40, 0.50, 0.65, 0.70);
+		provider.setHold(new ThermalReading(ThermalStatus.LIGHT, 0.70, 0.75, 1L));
+		ThermalMonitor monitor = new ThermalMonitor(provider, 5L, 10L, 40L, 200L);
+		try {
+			monitor.start();
+			await(() -> monitor.snapshot().available()
+					&& monitor.snapshot().trend() == ThermalTrend.WORSENING, 3000L);
+
+			provider.setHold(STATUS_ONLY_MODERATE);
+			await(() -> monitor.snapshot().available() && monitor.snapshot().isPartial()
+					&& monitor.snapshot().status() == ThermalStatus.MODERATE
+					&& monitor.snapshot().trend() == ThermalTrend.UNKNOWN, 3000L);
+			assertTrue(monitor.snapshot().available(), "status-only telemetry remains available");
+			assertEquals(ThermalStatus.MODERATE, monitor.snapshot().status());
+			assertEquals(ThermalTrend.UNKNOWN, monitor.snapshot().trend());
+		} finally {
+			monitor.stop();
+		}
+	}
+
+	@Test
+	void providerFailureClearsHistoryAndReopenNeedsFreshSamples() {
+		ControlledProvider provider = new ControlledProvider();
+		provider.enqueue(0.40, 0.50, 0.65, 0.70);
+		provider.setHold(new ThermalReading(ThermalStatus.LIGHT, 0.70, 0.75, 1L));
+		ThermalMonitor monitor = new ThermalMonitor(provider, 5L, 300L, 1200L, 200L);
+		try {
+			monitor.start();
+			await(() -> monitor.snapshot().available()
+					&& monitor.snapshot().trend() == ThermalTrend.WORSENING, 3000L);
+
+			provider.failNextRead();
+			await(() -> !monitor.snapshot().available()
+					&& monitor.snapshot().trend() == ThermalTrend.UNKNOWN, 3000L);
+
+			provider.setHold(STATUS_ONLY_MODERATE);
+			await(() -> monitor.snapshot().available() && monitor.snapshot().isPartial()
+					&& provider.openAttempts.get() >= 2
+					&& monitor.snapshot().trend() == ThermalTrend.UNKNOWN, 3000L);
+			assertEquals(ThermalTrend.UNKNOWN, monitor.snapshot().trend(),
+					"reopening must not immediately reuse pre-failure history");
+
+			provider.enqueue(0.80, 0.90);
+			provider.setHold(new ThermalReading(ThermalStatus.MODERATE, 0.98, 1.0, 1L));
+			await(() -> monitor.snapshot().hasHeadroom()
+					&& monitor.snapshot().trend() == ThermalTrend.WORSENING, 3000L);
+		} finally {
+			monitor.stop();
+		}
+	}
+
+	@Test
+	void disablingAndReenablingMonitoringResetsHeadroomHistory() {
+		ControlledProvider provider = new ControlledProvider();
+		provider.enqueue(0.40, 0.50, 0.65, 0.70);
+		provider.setHold(new ThermalReading(ThermalStatus.LIGHT, 0.70, 0.75, 1L));
+		ThermalMonitor monitor = new ThermalMonitor(provider, 5L, 10L, 40L, 200L);
+		try {
+			monitor.start();
+			await(() -> monitor.snapshot().available()
+					&& monitor.snapshot().trend() == ThermalTrend.WORSENING, 3000L);
+
+			monitor.setEnabled(false);
+			assertFalse(monitor.snapshot().available());
+			assertEquals(ThermalTrend.UNKNOWN, monitor.snapshot().trend());
+
+			provider.setHold(STATUS_ONLY_MODERATE);
+			monitor.setEnabled(true);
+			await(() -> monitor.snapshot().available() && monitor.snapshot().isPartial()
+					&& monitor.snapshot().trend() == ThermalTrend.UNKNOWN, 3000L);
+			assertEquals(ThermalTrend.UNKNOWN, monitor.snapshot().trend(),
+					"old trend must not return after monitoring is re-enabled");
+
+			provider.enqueue(0.70, 0.80);
+			provider.setHold(new ThermalReading(ThermalStatus.MODERATE, 0.90, 0.95, 1L));
+			await(() -> monitor.snapshot().hasHeadroom()
+					&& monitor.snapshot().trend() == ThermalTrend.WORSENING, 3000L);
 		} finally {
 			monitor.stop();
 		}
