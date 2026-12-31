@@ -67,6 +67,9 @@ The functions are called without JNI bindings, through LWJGL's libffi bindings.
   missing or fails, status monitoring continues in status-only mode.
 * Provider opening is retried with bounded exponential backoff (capped at 60 seconds) after startup
   or read failures; retry state resets after a successful reading.
+* Headroom history uses monotonic timestamps and only recent samples (30 seconds maximum). Missing
+  headroom, provider failures, provider reopening and monitoring disable/re-enable clear the history.
+  Status-only mode reports trend `UNKNOWN` until three fresh headroom samples exist again.
 * Platform detection checks system properties, `ANDROID_ROOT`, and Android framework class presence
   (without loading Android classes on desktop).
 
@@ -171,7 +174,10 @@ Tabs: Dashboard, Governor, Monitoring, HUD, About. Everything is 20+ px tall for
 are drawn with the Minecraft GUI API (`DrawContext`), never with OpenGL calls.
 
 The optional HUD is small, corner-placed, and can show FPS, interval, thermal status, headroom,
-forecast and the active level.
+forecast and the active level. A new installation shows it at `TOP_LEFT` by default. The HUD tab can
+disable it, re-enable it, move it to any corner, scale it and toggle each line separately. Hiding the
+HUD does not stop monitoring or governance. Saved HUD preferences persist across restarts, and older
+config files without HUD fields receive `hudEnabled = true` and `hudPosition = TOP_LEFT`.
 
 ### Configuration
 
@@ -188,23 +194,45 @@ five seconds), never per frame. All threshold and workload settings are exposed 
 
 Or, when only a plain Gradle install is available: `gradle build` with Gradle 9.9.4.
 
-The remapped production JAR appears at `build/libs/thermal-frame-governor-0.2.1.jar`. CI builds it
+The remapped production JAR appears at `build/libs/thermal-frame-governor-0.2.2.jar`. CI builds it
 on every push with Gradle 9.9.4 and uploads it as the `thermal-frame-governor-jar` artifact.
 
 Tests: `./gradlew test` (JUnit 5; frame statistics, buffer behaviour, 1% lows, decision transitions,
-hysteresis, escalation and recovery, workload bounds, restoration safety, configuration validation,
-monitor retry/shutdown, native libffi calls and dashboard lifecycle).
+hysteresis, escalation and recovery, sequential workload escalation/recovery, manual-change safety,
+fresh-only thermal trends, configuration validation, monitor retry/shutdown, native libffi calls,
+HUD defaults/migration and dashboard lifecycle).
 
 ## Verified and unverified
 
 * Verified: it compiles and builds against Minecraft 1.21.11 with Yarn `1.21.11+build.6`, Fabric
-  Loader 0.20.1 and Fabric API 0.141.7; mixins and the access widener apply; 72 unit tests pass; the
+  Loader 0.20.1 and Fabric API 0.141.7; mixins and the access widener apply; 93 unit tests pass; the
   JAR contains remapped classes and the expected metadata.
 * Verified: the Android symbol names, argument types and return types match the NDK reference.
 * **Not verified:** Android on a real device through any launcher. Whether libffi is present and
   whether `libandroid.so` can be loaded in that process are unknown until tested on hardware.
 * **Not verified:** runtime behaviour inside Minecraft (no game instance was available), VulkanMod
   at runtime, Mod Menu, and touch interaction on a phone.
+
+## Licensing
+
+Starting with version **0.2.2**, this project is source-available under the
+[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)
+(SPDX identifier: `PolyForm-Noncommercial-1.0.0`). It is **not** OSI-approved open source software.
+
+Under this license you may view and study the source, fork it, modify it, and share and distribute
+modified versions for noncommercial purposes. **Commercial use is restricted**: you may not sell the
+code, bundle it into a commercial product, or otherwise use it for commercial purposes without a
+separate license from the copyright holder. You must keep the license terms and the required notice
+with copies of the software. See `LICENSE` and `NOTICE`.
+
+Releases **v0.2.0 and v0.2.1** were published under the MIT License. The MIT license text is kept in
+`LICENSE-MIT`, and the permissions already granted for those releases are not withdrawn. The
+PolyForm license applies only to versions released under it, starting with 0.2.2.
+
+Before enabling CurseForge creator rewards, advertising, paid distribution or donation-linked
+benefits, check that those arrangements fit a noncommercial license. The license permits
+noncommercial use; it does not automatically approve monetized distribution. Ask the platform or a
+qualified adviser if the revenue arrangement counts as commercial use.
 
 ## Limits
 

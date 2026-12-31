@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.2.2 — reliability hardening and noncommercial license
+
+### Fixed
+
+* `WorkloadController` now checks the actual current Minecraft option against the last value the
+  governor applied, before changing or restoring it. This fixes level 1 → 2 → 3 → 4 escalation and
+  level 4 → 3 → 2 → 1 → 0 recovery, which could skip updates when the desired value differed from
+  the previous applied value. New targets always come from the original baseline, so reductions do
+  not accumulate. Manual player changes release governor ownership and are never overwritten.
+* Thermal headroom history now keeps monotonic timestamps, expires stale samples after 30 seconds,
+  and is cleared when headroom is missing, the provider fails or reopens, or monitoring is disabled
+  and re-enabled. Status-only monitoring keeps working, but its trend is `UNKNOWN` until three fresh
+  headroom samples arrive. An old `WORSENING` trend can no longer add pressure.
+* Valid thermal pressure can now influence governor decisions while the frame-time monitor is still
+  in its 10-sample warm-up. Frame pressure stays zero until enough reliable frame samples exist.
+* HUD position validation now falls back to `TOP_LEFT` for unknown values; HUD defaults and saved
+  preferences are covered by tests.
+
+### Licensing and documentation
+
+* Starting with 0.2.2, the project is source-available under the PolyForm Noncommercial License
+  1.0.0 (SPDX: `PolyForm-Noncommercial-1.0.0`), not an OSI-approved open source license. Commercial
+  use is restricted; noncommercial use, modification and distribution are permitted under the
+  license terms. See `LICENSE` and `NOTICE`.
+* Releases up to 0.2.1 remain under the MIT License; the historical text is kept in `LICENSE-MIT`.
+  Earlier MIT permissions are not withdrawn.
+* Version bumped to 0.2.2. No public release was created for this version yet; it is pending
+  licensing approval and hardware validation.
+
+### Tests
+
+* 93 JUnit tests, 0 failures, 0 skipped. New tests cover sequential workload escalation/recovery,
+  manual-change protection, category toggles, fresh/stale headroom trends, status-only and provider
+  failure history clearing, thermal warm-up decisions, and HUD config defaults/migration.
+* Android runtime behavior is still unverified on real devices.
+
 ## 0.2.1 — reliability and effective FPS target
 
 ### Fixed
