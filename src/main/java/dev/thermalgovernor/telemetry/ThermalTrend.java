@@ -1,12 +1,12 @@
 package dev.thermalgovernor.telemetry;
 
-/** Direction of thermal headroom over recent samples. */
+/** Direction of recent, fresh thermal headroom samples. */
 public enum ThermalTrend {
-	/** Headroom falling: thermal pressure is increasing. */
+	/** Headroom rising towards 1.0: thermal pressure is increasing. */
 	WORSENING,
 	/** Headroom roughly constant. */
 	STABLE,
-	/** Headroom rising: the device is cooling. */
+	/** Headroom falling: the device is cooling. */
 	IMPROVING,
 	/** Not enough samples, or thermal data unavailable. */
 	UNKNOWN

@@ -5,6 +5,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,15 +25,14 @@ import org.slf4j.LoggerFactory;
  */
 public final class ThermalMonitor {
 	private static final Logger LOGGER = LoggerFactory.getLogger("thermal-frame-governor/thermal");
-	private static final int HISTORY_SIZE = 12;
-	private static final double TREND_THRESHOLD = 0.03;
 	private static final long DEFAULT_MIN_INTERVAL_MILLIS = 1000L;
 	private static final long DEFAULT_RETRY_BASE_MILLIS = 1000L;
 	private static final long DEFAULT_RETRY_MAX_MILLIS = 60000L;
 	private static final long DEFAULT_STOP_WAIT_MILLIS = 1000L;
 
 	private final ThermalProvider provider;
-	private final double[] history = new double[HISTORY_SIZE];
+	private final HeadroomTrend headroomTrend = new HeadroomTrend();
+	private final LongSupplier monotonicNanos;
 	private final long minIntervalMillis;
 	private final long retryBaseMillis;
 	private final long retryMaxMillis;
@@ -40,8 +40,6 @@ public final class ThermalMonitor {
 	private final Object lifecycleLock = new Object();
 	private final Object providerLock = new Object();
 
-	private int historyCount;
-	private int historyIndex;
 	private long sequence;
 
 	private volatile ThermalSnapshot snapshot;
@@ -58,13 +56,20 @@ public final class ThermalMonitor {
 
 	public ThermalMonitor(ThermalProvider provider) {
 		this(provider, DEFAULT_MIN_INTERVAL_MILLIS, DEFAULT_RETRY_BASE_MILLIS, DEFAULT_RETRY_MAX_MILLIS,
-				DEFAULT_STOP_WAIT_MILLIS);
+				DEFAULT_STOP_WAIT_MILLIS, System::nanoTime);
 	}
 
 	/** Testable constructor with shorter timing bounds. */
 	ThermalMonitor(ThermalProvider provider, long minIntervalMillis, long retryBaseMillis, long retryMaxMillis,
 			long stopWaitMillis) {
+		this(provider, minIntervalMillis, retryBaseMillis, retryMaxMillis, stopWaitMillis, System::nanoTime);
+	}
+
+	/** Testable constructor with shorter timing bounds and an injectable monotonic clock. */
+	ThermalMonitor(ThermalProvider provider, long minIntervalMillis, long retryBaseMillis, long retryMaxMillis,
+			long stopWaitMillis, LongSupplier monotonicNanos) {
 		this.provider = provider;
+		this.monotonicNanos = monotonicNanos == null ? System::nanoTime : monotonicNanos;
 		this.minIntervalMillis = Math.max(1L, minIntervalMillis);
 		this.retryBaseMillis = Math.max(1L, retryBaseMillis);
 		this.retryMaxMillis = Math.max(this.retryBaseMillis, retryMaxMillis);
@@ -80,6 +85,7 @@ public final class ThermalMonitor {
 			}
 			stopped = false;
 			providerClosed = false;
+			headroomTrend.clear();
 			retryDelayMillis = retryBaseMillis;
 			executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 				Thread thread = new Thread(runnable, "thermal-governor-poll");
@@ -182,6 +188,8 @@ public final class ThermalMonitor {
 				publishUnavailable(reason + " (will retry)");
 				return false;
 			}
+			// A reopened provider starts with fresh history, never old pre-failure samples.
+			headroomTrend.clear();
 			return true;
 		}
 	}
@@ -210,13 +218,13 @@ public final class ThermalMonitor {
 		if (!enabled) {
 			return;
 		}
+		long nowNanos = monotonicNanos.getAsLong();
 		double headroom = ThermalReading.sanitizeHeadroom(reading.currentHeadroom());
 		if (!Double.isNaN(headroom)) {
-			history[historyIndex] = headroom;
-			historyIndex = (historyIndex + 1) % HISTORY_SIZE;
-			if (historyCount < HISTORY_SIZE) {
-				historyCount++;
-			}
+			headroomTrend.add(headroom, nowNanos);
+		} else {
+			// Status-only operation must not reuse an old headroom trend.
+			headroomTrend.clear();
 		}
 
 		snapshot = new ThermalSnapshot(
@@ -226,47 +234,20 @@ public final class ThermalMonitor {
 				reading.status(),
 				headroom,
 				ThermalReading.sanitizeHeadroom(reading.forecastHeadroom()),
-				trend(),
+				headroomTrend.trend(nowNanos),
 				reading.sampledAtMillis() > 0 ? reading.sampledAtMillis() : System.currentTimeMillis(),
 				++sequence
 		);
 	}
 
 	private void publishUnavailable(String reason) {
+		headroomTrend.clear();
 		ThermalSnapshot previous = snapshot;
 		snapshot = new ThermalSnapshot(false, provider.name(), reason, null, Double.NaN, Double.NaN,
 				ThermalTrend.UNKNOWN, System.currentTimeMillis(), ++sequence);
 		if (previous == null || previous.available()) {
 			LOGGER.info("Thermal telemetry unavailable: {}", reason);
 		}
-	}
-
-	/** Trend of headroom: rising, falling or stable over the recent samples. */
-	private ThermalTrend trend() {
-		if (historyCount < 3) {
-			return ThermalTrend.UNKNOWN;
-		}
-		int newestIndex = (historyIndex - 1 + HISTORY_SIZE) % HISTORY_SIZE;
-		int oldestIndex = (historyIndex - historyCount + HISTORY_SIZE) % HISTORY_SIZE;
-		double newest = history[newestIndex];
-		int span = Math.min(4, historyCount - 1);
-		int referenceIndex = (historyIndex - 1 - span + HISTORY_SIZE * 2) % HISTORY_SIZE;
-		double reference = history[referenceIndex];
-		double delta = newest - reference;
-		if (delta > TREND_THRESHOLD) {
-			return ThermalTrend.WORSENING;
-		}
-		if (delta < -TREND_THRESHOLD) {
-			return ThermalTrend.IMPROVING;
-		}
-		double oldest = history[oldestIndex];
-		if (newest - oldest > TREND_THRESHOLD) {
-			return ThermalTrend.WORSENING;
-		}
-		if (newest - oldest < -TREND_THRESHOLD) {
-			return ThermalTrend.IMPROVING;
-		}
-		return ThermalTrend.STABLE;
 	}
 
 	public ThermalSnapshot snapshot() {
@@ -304,6 +285,7 @@ public final class ThermalMonitor {
 				}
 				publishUnavailable("thermal monitoring disabled");
 			} else {
+				headroomTrend.clear();
 				resetRetry();
 				if (executor != null && !stopped) {
 					scheduleNow = true;
@@ -340,6 +322,7 @@ public final class ThermalMonitor {
 		ScheduledFuture<?> toCancel;
 		synchronized (lifecycleLock) {
 			stopped = true;
+			headroomTrend.clear();
 			generation++;
 			current = executor;
 			executor = null;
