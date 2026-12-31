@@ -98,51 +98,10 @@ public final class WorkloadController {
 
 		List<String> changes = new ArrayList<>(4);
 
-		ParticlesMode wantedParticles = toMode(targets.particles());
-		if (config.controlParticles && wantedParticles != options.particles()) {
-			if (!particlesChanged || wantedParticles == appliedParticles) {
-				ParticlesMode current = options.particles();
-				options.setParticles(wantedParticles);
-				appliedParticles = wantedParticles;
-				particlesChanged = true;
-				changes.add("particles " + current.name().toLowerCase(Locale.ROOT) + " -> "
-						+ wantedParticles.name().toLowerCase(Locale.ROOT));
-			}
-		}
-
-		double wantedEntity = targets.entityDistanceScaling();
-		if (config.controlEntityDistance && Math.abs(wantedEntity - options.entityDistanceScaling()) > 1.0E-4) {
-			if (!entityChanged || Math.abs(wantedEntity - appliedEntityScaling) < 1.0E-4) {
-				double current = options.entityDistanceScaling();
-				double clamped = Math.max(0.5, Math.min(1.0, wantedEntity));
-				options.setEntityDistanceScaling(clamped);
-				appliedEntityScaling = clamped;
-				entityChanged = true;
-				changes.add(String.format(Locale.ROOT, "entity distance %.2f -> %.2f", current, clamped));
-			}
-		}
-
-		int wantedView = Math.max(2, Math.min(MAX_VIEW_DISTANCE, targets.viewDistance()));
-		if (config.controlRenderDistance && wantedView != options.viewDistance()) {
-			if (!viewChanged || wantedView == appliedViewDistance) {
-				int current = options.viewDistance();
-				options.setViewDistance(wantedView);
-				appliedViewDistance = wantedView;
-				viewChanged = true;
-				changes.add("render distance " + current + " -> " + wantedView);
-			}
-		}
-
-		int wantedFps = targets.maxFps();
-		if (config.controlFpsCap && wantedFps != options.maxFps()) {
-			if (!fpsChanged || wantedFps == appliedMaxFps) {
-				int current = options.maxFps();
-				options.setMaxFps(wantedFps);
-				appliedMaxFps = wantedFps;
-				fpsChanged = true;
-				changes.add("frame-rate limit " + current + " -> " + wantedFps);
-			}
-		}
+		applyParticles(config, targets, changes);
+		applyEntityDistance(config, targets, changes);
+		applyRenderDistance(config, targets, changes);
+		applyFpsCap(config, targets, changes);
 
 		appliedLevel = level;
 		if (changes.isEmpty()) {
@@ -151,6 +110,126 @@ public final class WorkloadController {
 		lastAction = "level " + level + ": " + String.join("; ", changes);
 		LOGGER.info("{}", lastAction);
 		return lastAction;
+	}
+
+	/**
+	 * Applies one category only when the governor still owns it, or when it has not been changed
+	 * since the baseline was captured. Ownership is checked against the actual current option
+	 * value, not against the newly desired value. A manual player change releases ownership and
+	 * is never overwritten.
+	 */
+	private void applyParticles(GovernorConfig config, WorkloadTargets targets, List<String> changes) {
+		if (!config.controlParticles) {
+			return;
+		}
+		ParticlesMode current = options.particles();
+		ParticlesMode wanted = toMode(targets.particles());
+		if (particlesChanged) {
+			if (current != appliedParticles) {
+				particlesChanged = false;
+				return;
+			}
+			if (current == wanted) {
+				return;
+			}
+			options.setParticles(wanted);
+			appliedParticles = wanted;
+			changes.add("particles " + current.name().toLowerCase(Locale.ROOT) + " -> "
+					+ wanted.name().toLowerCase(Locale.ROOT));
+			return;
+		}
+		if (current != baselineParticles || current == wanted) {
+			return;
+		}
+		options.setParticles(wanted);
+		appliedParticles = wanted;
+		particlesChanged = true;
+		changes.add("particles " + current.name().toLowerCase(Locale.ROOT) + " -> "
+				+ wanted.name().toLowerCase(Locale.ROOT));
+	}
+
+	private void applyEntityDistance(GovernorConfig config, WorkloadTargets targets, List<String> changes) {
+		if (!config.controlEntityDistance) {
+			return;
+		}
+		double current = options.entityDistanceScaling();
+		double wanted = Math.max(0.5, Math.min(1.0, targets.entityDistanceScaling()));
+		if (entityChanged) {
+			if (Math.abs(current - appliedEntityScaling) >= 1.0E-4) {
+				entityChanged = false;
+				return;
+			}
+			if (Math.abs(current - wanted) < 1.0E-4) {
+				return;
+			}
+			options.setEntityDistanceScaling(wanted);
+			appliedEntityScaling = wanted;
+			changes.add(String.format(Locale.ROOT, "entity distance %.2f -> %.2f", current, wanted));
+			return;
+		}
+		if (Math.abs(current - baselineEntityScaling) >= 1.0E-4 || Math.abs(current - wanted) < 1.0E-4) {
+			return;
+		}
+		options.setEntityDistanceScaling(wanted);
+		appliedEntityScaling = wanted;
+		entityChanged = true;
+		changes.add(String.format(Locale.ROOT, "entity distance %.2f -> %.2f", current, wanted));
+	}
+
+	private void applyRenderDistance(GovernorConfig config, WorkloadTargets targets, List<String> changes) {
+		if (!config.controlRenderDistance) {
+			return;
+		}
+		int current = options.viewDistance();
+		int wanted = Math.max(2, Math.min(MAX_VIEW_DISTANCE, targets.viewDistance()));
+		if (viewChanged) {
+			if (current != appliedViewDistance) {
+				viewChanged = false;
+				return;
+			}
+			if (current == wanted) {
+				return;
+			}
+			options.setViewDistance(wanted);
+			appliedViewDistance = wanted;
+			changes.add("render distance " + current + " -> " + wanted);
+			return;
+		}
+		if (current != baselineViewDistance || current == wanted) {
+			return;
+		}
+		options.setViewDistance(wanted);
+		appliedViewDistance = wanted;
+		viewChanged = true;
+		changes.add("render distance " + current + " -> " + wanted);
+	}
+
+	private void applyFpsCap(GovernorConfig config, WorkloadTargets targets, List<String> changes) {
+		if (!config.controlFpsCap) {
+			return;
+		}
+		int current = options.maxFps();
+		int wanted = targets.maxFps();
+		if (fpsChanged) {
+			if (current != appliedMaxFps) {
+				fpsChanged = false;
+				return;
+			}
+			if (current == wanted) {
+				return;
+			}
+			options.setMaxFps(wanted);
+			appliedMaxFps = wanted;
+			changes.add("frame-rate limit " + current + " -> " + wanted);
+			return;
+		}
+		if (current != baselineMaxFps || current == wanted) {
+			return;
+		}
+		options.setMaxFps(wanted);
+		appliedMaxFps = wanted;
+		fpsChanged = true;
+		changes.add("frame-rate limit " + current + " -> " + wanted);
 	}
 
 	/**
