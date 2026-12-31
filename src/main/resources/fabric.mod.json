@@ -11,7 +11,7 @@
     "homepage": "https://github.com/bernardsmith2113/Thermal-Frame-Time-Governor-Minecraft-Fabric-mod",
     "sources": "https://github.com/bernardsmith2113/Thermal-Frame-Time-Governor-Minecraft-Fabric-mod"
   },
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "environment": "client",
   "entrypoints": {
     "client": [
