@@ -20,7 +20,12 @@ class GovernorEngineTest {
 	}
 
 	private static FrameTimeStats stats(double averageMillis, double onePercentLowMillis, int spikes, double stability) {
-		return new FrameTimeStats(120, averageMillis, averageMillis * 2, onePercentLowMillis, 2.0, stability, spikes,
+		return stats(120, averageMillis, onePercentLowMillis, spikes, stability);
+	}
+
+	private static FrameTimeStats stats(int samples, double averageMillis, double onePercentLowMillis, int spikes,
+			double stability) {
+		return new FrameTimeStats(samples, averageMillis, averageMillis * 2, onePercentLowMillis, 2.0, stability, spikes,
 				1000.0 / averageMillis, averageMillis, 0L);
 	}
 
@@ -76,6 +81,49 @@ class GovernorEngineTest {
 		double frameOnly = GovernorEngine.framePressure(stats(15.0, 18.0, 10, 55.0), config);
 		assertTrue(thermalOnly > 0.0);
 		assertTrue(frameOnly > 0.0);
+	}
+
+	@Test
+	void thermalWarningEscalatesDuringFrameSampleWarmUp() {
+		GovernorEngine engine = new GovernorEngine();
+		GovernorConfig config = config();
+		FrameTimeStats warmingUp = stats(3, 11.0, 12.0, 0, 95.0);
+		ThermalSnapshot hot = thermal(0.97, 1.05, ThermalStatus.SEVERE, ThermalTrend.WORSENING);
+
+		engine.reset(0L);
+		GovernorDecision first = engine.evaluate(hot, warmingUp, config, 1000L);
+		GovernorDecision decision = engine.evaluate(hot, warmingUp, config, 5000L);
+		assertTrue(first.thermalPressure() > 0.7, "valid thermal pressure is available during warm-up");
+		assertEquals(0.0, decision.framePressure(), 0.0001, "unreliable frame pressure stays zero");
+		assertEquals(GovernorState.HIGH_PRESSURE, decision.state());
+		assertTrue(decision.controlLevel() >= 3, "thermal warning drives the governor without frame warm-up");
+		assertTrue(decision.reason().toLowerCase().contains("thermal"));
+	}
+
+	@Test
+	void insufficientFrameSamplesDoNotCreateFramePressure() {
+		GovernorEngine engine = new GovernorEngine();
+		GovernorConfig config = config();
+		FrameTimeStats badButTooFew = stats(3, 24.0, 40.0, 30, 40.0);
+
+		engine.reset(0L);
+		GovernorDecision decision = engine.evaluate(noThermal(), badButTooFew, config, 5000L);
+		assertEquals(GovernorState.NORMAL, decision.state());
+		assertEquals(0, decision.controlLevel());
+		assertEquals(0.0, decision.framePressure(), 0.0001);
+	}
+
+	@Test
+	void staleUnknownTrendAddsNoWorseningPressure() {
+		GovernorConfig config = config();
+		ThermalSnapshot freshWorsening = thermal(0.40, Double.NaN, ThermalStatus.NONE, ThermalTrend.WORSENING);
+		ThermalSnapshot staleUnknown = thermal(0.40, Double.NaN, ThermalStatus.NONE, ThermalTrend.UNKNOWN);
+		double worseningPressure = GovernorEngine.thermalPressure(freshWorsening, config);
+		double unknownPressure = GovernorEngine.thermalPressure(staleUnknown, config);
+		assertEquals(0.05, worseningPressure - unknownPressure, 0.0001,
+				"the worsening bonus depends on a fresh WORSENING trend");
+		assertEquals(0.0, unknownPressure, 0.0001,
+				"an expired or unknown trend must not contribute thermal pressure");
 	}
 
 	@Test
