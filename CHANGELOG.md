@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.2 — reliability hardening and noncommercial license
+## 0.2.2 — reliability hardening
 
 ### Fixed
 
@@ -20,14 +20,8 @@
 
 ### Licensing and documentation
 
-* Starting with 0.2.2, the project is source-available under the PolyForm Noncommercial License
-  1.0.0 (SPDX: `PolyForm-Noncommercial-1.0.0`), not an OSI-approved open source license. Commercial
-  use is restricted; noncommercial use, modification and distribution are permitted under the
-  license terms. See `LICENSE` and `NOTICE`.
-* Releases up to 0.2.1 remain under the MIT License; the historical text is kept in `LICENSE-MIT`.
-  Earlier MIT permissions are not withdrawn.
-* Version bumped to 0.2.2. No public release was created for this version yet; it is pending
-  licensing approval and hardware validation.
+* The project is licensed under the MIT License. See `LICENSE`.
+* Version bumped to 0.2.2 and published as a GitHub Release.
 
 ### Tests
 

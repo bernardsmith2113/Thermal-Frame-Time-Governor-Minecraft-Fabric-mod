@@ -215,24 +215,11 @@ HUD defaults/migration and dashboard lifecycle).
 
 ## Licensing
 
-Starting with version **0.2.2**, this project is source-available under the
-[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)
-(SPDX identifier: `PolyForm-Noncommercial-1.0.0`). It is **not** OSI-approved open source software.
+This project is licensed under the **MIT License**. See `LICENSE`.
 
-Under this license you may view and study the source, fork it, modify it, and share and distribute
-modified versions for noncommercial purposes. **Commercial use is restricted**: you may not sell the
-code, bundle it into a commercial product, or otherwise use it for commercial purposes without a
-separate license from the copyright holder. You must keep the license terms and the required notice
-with copies of the software. See `LICENSE` and `NOTICE`.
-
-Releases **v0.2.0 and v0.2.1** were published under the MIT License. The MIT license text is kept in
-`LICENSE-MIT`, and the permissions already granted for those releases are not withdrawn. The
-PolyForm license applies only to versions released under it, starting with 0.2.2.
-
-Before enabling CurseForge creator rewards, advertising, paid distribution or donation-linked
-benefits, check that those arrangements fit a noncommercial license. The license permits
-noncommercial use; it does not automatically approve monetized distribution. Ask the platform or a
-qualified adviser if the revenue arrangement counts as commercial use.
+You may use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+software, subject to the standard MIT terms, including keeping the copyright and permission notice
+with copies of the software.
 
 ## Limits
 
