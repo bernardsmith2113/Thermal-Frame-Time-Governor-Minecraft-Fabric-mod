@@ -10,7 +10,7 @@ import dev.thermalgovernor.governor.GovernorService;
 /** Client entrypoint of Thermal & Frame-Time Governor. */
 public final class ThermalFrameGovernor implements ClientModInitializer {
 	public static final String MOD_ID = "thermal-frame-governor";
-	public static final String MOD_VERSION = "0.2.1";
+	public static final String MOD_VERSION = "0.2.2";
 	public static final String MINECRAFT_TARGET = "1.21.11";
 
 	private static GovernorConfig config;
