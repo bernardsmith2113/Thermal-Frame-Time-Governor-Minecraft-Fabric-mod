@@ -366,8 +366,7 @@ public class GovernorScreen extends Screen {
 		ThermalSnapshot thermal = service.thermalMonitor().snapshot();
 		GovernorDecision decision = service.decision();
 
-		y = draw(context, left, y, lineHeight, String.format(Locale.ROOT, "FPS %.1f   interval %.1f ms   avg %.1f ms   target %.1f FPS",
-				stats.effectiveFps(), stats.lastIntervalMillis(), stats.averageMillis(), service.effectiveTarget().effectiveFps()), 0xCCFFCC);
+		y = draw(context, left, y, lineHeight, formatFpsSummary(stats, service.effectiveTarget().effectiveFps()), 0xCCFFCC);
 		y = draw(context, left, y, lineHeight, String.format(Locale.ROOT,
 				"1%% low %.1f ms (%.1f FPS)   worst %.1f ms   spikes %d",
 				stats.onePercentLowMillis(), stats.onePercentLowFps(), stats.worstMillis(), stats.spikes()), 0xCCFFCC);
@@ -404,6 +403,12 @@ public class GovernorScreen extends Screen {
 		y = draw(context, left, y, lineHeight, "Why: " + trim(decision.reason(), 68), 0x66CCFF);
 		y = draw(context, left, y, lineHeight, "Last action: " + trim(service.lastAction(), 60), 0x66CCFF);
 		y = draw(context, left, y, lineHeight, "Applied settings: " + trim(service.workload().describeApplied(), 60), 0x66CCFF);
+	}
+
+	/** Formats the dashboard FPS summary line. The effective target is an integer FPS value. */
+	static String formatFpsSummary(FrameTimeStats stats, int targetFps) {
+		return String.format(Locale.ROOT, "FPS %.1f   interval %.1f ms   avg %.1f ms   target %d FPS",
+				stats.effectiveFps(), stats.lastIntervalMillis(), stats.averageMillis(), targetFps);
 	}
 
 	private void renderAbout(DrawContext context) {
