@@ -66,6 +66,78 @@ class GovernorConfigTest {
 	}
 
 	@Test
+	void hudDefaultsAreEnabledAtTopLeft() {
+		GovernorConfig config = new GovernorConfig();
+		assertTrue(config.validate() == false);
+		assertTrue(config.hudEnabled, "new installations show the HUD by default");
+		assertEquals("TOP_LEFT", config.hudPosition, "default HUD position is top-left");
+		assertEquals(1.0, config.hudScale, 0.0001);
+		assertTrue(config.hudShowFps);
+		assertTrue(config.hudShowFrameInterval);
+		assertTrue(config.hudShowThermal);
+		assertTrue(config.hudShowHeadroom);
+		assertTrue(config.hudShowForecast);
+		assertTrue(config.hudShowLevel);
+	}
+
+	@Test
+	void legacyConfigWithoutHudFieldsGetsSensibleHudDefaults() {
+		Gson gson = new Gson();
+		GovernorConfig loaded = gson.fromJson("{\"targetFps\":75,\"governorEnabled\":false}", GovernorConfig.class);
+		assertFalse(loaded.validate(), "HUD defaults must be valid without clamping");
+		assertEquals(75, loaded.targetFps, "existing value is kept");
+		assertFalse(loaded.governorEnabled, "existing value is kept");
+		assertTrue(loaded.hudEnabled, "missing hudEnabled defaults to true");
+		assertEquals("TOP_LEFT", loaded.hudPosition, "missing hudPosition defaults to TOP_LEFT");
+		assertTrue(loaded.hudShowFps);
+		assertTrue(loaded.hudShowThermal);
+	}
+
+	@Test
+	void savedHudPreferencesSurviveJsonRoundTripAndRestart() {
+		Gson gson = new Gson();
+		GovernorConfig original = new GovernorConfig();
+		original.hudEnabled = false;
+		original.hudPosition = "BOTTOM_RIGHT";
+		original.hudScale = 1.35;
+		original.hudShowFps = false;
+		original.hudShowFrameInterval = false;
+		original.hudShowThermal = true;
+		original.hudShowHeadroom = false;
+		original.hudShowForecast = false;
+		original.hudShowLevel = false;
+
+		GovernorConfig loaded = gson.fromJson(gson.toJson(original), GovernorConfig.class);
+		assertFalse(loaded.validate(), "saved HUD preferences need no clamping");
+		assertFalse(loaded.hudEnabled, "disabled HUD preference survives");
+		assertEquals("BOTTOM_RIGHT", loaded.hudPosition, "repositioned HUD preference survives");
+		assertEquals(1.35, loaded.hudScale, 0.0001);
+		assertFalse(loaded.hudShowFps);
+		assertFalse(loaded.hudShowFrameInterval);
+		assertTrue(loaded.hudShowThermal);
+		assertFalse(loaded.hudShowHeadroom);
+		assertFalse(loaded.hudShowForecast);
+		assertFalse(loaded.hudShowLevel);
+	}
+
+	@Test
+	void hidingHudDoesNotDisableMonitoringOrGovernance() {
+		GovernorConfig config = new GovernorConfig();
+		config.hudEnabled = false;
+		assertTrue(config.validate() == false);
+		assertTrue(config.monitorEnabled, "HUD visibility is independent from monitoring");
+		assertTrue(config.governorEnabled, "HUD visibility is independent from governance");
+	}
+
+	@Test
+	void invalidHudPositionIsNormalised() {
+		GovernorConfig config = new GovernorConfig();
+		config.hudPosition = "MIDDLE_UNKNOWN";
+		assertTrue(config.validate());
+		assertEquals("TOP_LEFT", config.hudPosition);
+	}
+
+	@Test
 	void existingConfigurationValuesSurviveJsonMigration() {
 		Gson gson = new Gson();
 		GovernorConfig original = new GovernorConfig();

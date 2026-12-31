@@ -151,11 +151,16 @@ public final class GovernorConfig {
 			hudScale = clamp(hudScale, 0.5, 2.5);
 			changed = true;
 		}
-		if (hudPosition == null) {
+		if (!isValidHudPosition(hudPosition)) {
 			hudPosition = "TOP_LEFT";
 			changed = true;
 		}
 		return changed;
+	}
+
+	private static boolean isValidHudPosition(String position) {
+		return "TOP_LEFT".equals(position) || "TOP_RIGHT".equals(position)
+				|| "BOTTOM_LEFT".equals(position) || "BOTTOM_RIGHT".equals(position);
 	}
 
 	private static int clamp(int value, int min, int max) {
