@@ -29,6 +29,7 @@ import dev.thermalgovernor.telemetry.frame.FrameTimeStats;
  * pressure becomes much worse.</p>
  */
 public final class GovernorEngine {
+	private static final int MIN_FRAME_SAMPLES = 10;
 	private GovernorState state = GovernorState.NORMAL;
 	private int level;
 	private long stateSinceMillis;
@@ -56,12 +57,15 @@ public final class GovernorEngine {
 		double thermalPressure = thermalAvailable ? thermalPressure(thermal, config) : 0.0;
 		double targetMillis = effectiveTargetMillis > 0.0 && !Double.isNaN(effectiveTargetMillis)
 				? effectiveTargetMillis : config.targetFrameMillis();
-		double framePressure = framePressure(stats, config, targetMillis);
+		boolean frameReady = stats != null && stats.hasSamples() && stats.sampleCount() >= MIN_FRAME_SAMPLES;
+		// Do not use unreliable frame pressure during warm-up. Valid thermal pressure can still
+		// drive the governor on its own while frame samples are accumulating.
+		double framePressure = frameReady ? framePressure(stats, config, targetMillis) : 0.0;
 
-		if (stats == null || !stats.hasSamples() || stats.sampleCount() < 10) {
+		if (!frameReady && !(thermalAvailable && thermalPressure > 0.0)) {
 			// Not enough evidence yet: keep the current state, only refresh the reason.
 			last = new GovernorDecision(state, effectiveLevel(config), level, "waiting for frame samples",
-					thermalPressure, framePressure);
+					thermalPressure, 0.0);
 			return last;
 		}
 
@@ -128,7 +132,8 @@ public final class GovernorEngine {
 				return last;
 			}
 			last = new GovernorDecision(state, effectiveLevel(config), level,
-					"elevated " + (thermalAvailable ? "thermal" : "frame") + " pressure, confirming",
+					"elevated " + (thermalAvailable && thermalPressure >= framePressure ? "thermal" : "frame")
+							+ " pressure, confirming",
 					thermalPressure, framePressure);
 			return last;
 		}
