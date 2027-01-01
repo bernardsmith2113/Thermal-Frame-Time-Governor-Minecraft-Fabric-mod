@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.3 — dashboard crash fix
+
+### Fixed
+
+* Opening the Dashboard no longer throws `IllegalFormatConversionException: f != java.lang.Integer`.
+  The FPS summary line used `%.1f` for the integer effective FPS target. It now uses `%d` through the
+  package-private `GovernorScreen.formatFpsSummary(...)` helper.
+
+### Tests
+
+* Added `DashboardFormattingTest`. It exercises the real `formatFpsSummary` helper with integer
+  targets (120 and 90) and decimal frame-time values. The existing dashboard safety tests are
+  unchanged.
+* 95 JUnit tests, 0 failures, 0 skipped across 12 test classes.
+
+### Release
+
+* Version bumped to 0.2.3. The release workflow default tag is `v0.2.3` and it no longer uses
+  `--clobber`, so the v0.2.2 release asset cannot be overwritten.
+* Android runtime behavior is still unverified on physical devices.
+
 ## 0.2.2 — reliability hardening
 
 ### Fixed
