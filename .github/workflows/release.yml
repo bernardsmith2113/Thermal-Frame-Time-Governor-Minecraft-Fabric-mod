@@ -6,7 +6,7 @@ on:
       tag:
         description: "Release tag to attach the JAR to"
         required: true
-        default: "v0.2.0"
+        default: "v0.2.3"
 
 permissions:
   contents: write
@@ -41,4 +41,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: gh release upload "$RELEASE_TAG" build/libs/thermal-frame-governor-*.jar --clobber
+        run: gh release upload "$RELEASE_TAG" build/libs/thermal-frame-governor-*.jar
