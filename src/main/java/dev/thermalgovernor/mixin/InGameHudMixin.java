@@ -1,0 +1,20 @@
+package dev.thermalgovernor.mixin;
+
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.hud.InGameHud;
+import net.minecraft.client.render.RenderTickCounter;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import dev.thermalgovernor.hud.GovernorHud;
+
+/** Draws the optional governor overlay above the normal HUD. */
+@Mixin(InGameHud.class)
+public abstract class InGameHudMixin {
+	@Inject(method = "render", at = @At("TAIL"))
+	private void thermalGovernor$renderHud(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
+		GovernorHud.render(context);
+	}
+}

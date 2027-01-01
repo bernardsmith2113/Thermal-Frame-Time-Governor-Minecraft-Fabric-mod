@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.thermalgovernor.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "InGameHudMixin",
+    "MinecraftClientMixin",
+    "ScreenManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

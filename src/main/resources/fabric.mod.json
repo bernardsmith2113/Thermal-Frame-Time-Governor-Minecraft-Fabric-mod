@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "thermal-frame-governor",
+  "version": "${version}",
+  "name": "Thermal & Frame-Time Governor",
+  "description": "Client-side adaptive performance governor for Minecraft 1.21.11. It combines Android thermal telemetry (status, current headroom, 10 second forecast) with Minecraft client-loop frame-time statistics and adjusts supported client settings to hold sustainable performance. If Android thermal data is not reachable it keeps working in frame-time-only mode and says so.",
+  "authors": [
+    "Thermal Frame-Time Governor contributors"
+  ],
+  "contact": {
+    "homepage": "https://github.com/bernardsmith2113/Thermal-Frame-Time-Governor-Minecraft-Fabric-mod",
+    "sources": "https://github.com/bernardsmith2113/Thermal-Frame-Time-Governor-Minecraft-Fabric-mod"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.thermalgovernor.ThermalFrameGovernor"
+    ],
+    "modmenu": [
+      "dev.thermalgovernor.compat.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "thermal-frame-governor.mixins.json"
+  ],
+  "accessWidener": "thermal-frame-governor.accesswidener",
+  "depends": {
+    "fabricloader": ">=0.17.3",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "recommends": {
+    "modmenu": "*",
+    "vulkanmod": "*"
+  }
+}
