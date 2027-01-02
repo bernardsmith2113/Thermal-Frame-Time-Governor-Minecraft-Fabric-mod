@@ -1,0 +1,31 @@
+name: Fix mod icon
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/adaptive-governor-completion
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download JAR
+        run: |
+          curl -sL "https://drive.google.com/uc?export=download&id=1LoThn-h8RhkoQZ7JmvT-5H6iI80hPEu_" -o /tmp/tfg.jar
+      - name: Extract icon
+        run: |
+          rm -f src/main/resources/icon.png
+          unzip -p /tmp/tfg.jar icon.png > src/main/resources/icon.png
+      - name: Verify hash
+        run: |
+          echo "3b140ef6843fbedc72a3e7d3b4d6c726664b631b16f74f692f1160e7d663ae22  src/main/resources/icon.png" | sha256sum -c -
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/main/resources/icon.png
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Add official Thermal & Frame-Time Governor mod icon"
+          git push origin feature/adaptive-governor-completion
